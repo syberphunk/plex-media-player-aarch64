@@ -320,6 +320,11 @@
         ]
       },
       {
+        "value": "tenBitHardwareDecoding",
+        "default": false,
+        "hidden": true
+      },
+      {
         "value": "deinterlace",
         "default": false
       },

@@ -48,6 +48,7 @@ FocusScope
 
   property bool diagnostics: settings ? settings.value("main", "diagnostics") === true : false
   property bool measuringBars: settings ? settings.value("main", "measuringBars") === true : false
+  property bool tenBitDecoding: settings ? settings.value("video", "tenBitHardwareDecoding") === true : false
   property bool reportPictures: false
 
   property bool steamOffer: false
@@ -1485,6 +1486,21 @@ FocusScope
               settings.setValue("main", "diagnostics", value)
               settings.setValue("main", "logLevel", value ? "trace" : "debug")
             }
+          }
+        }
+
+        Toggle
+        {
+          width: parent.width
+          label: qsTr("Decode 10-bit video in hardware")
+          hint: qsTr("Experimental. Off sends 10-bit HEVC and VP9 to software decoding. "
+                     + "Applies from the next video")
+          checked: menu.tenBitDecoding
+          onToggled: function(value)
+          {
+            menu.tenBitDecoding = value
+            if (settings)
+              settings.setValue("video", "tenBitHardwareDecoding", value)
           }
         }
 

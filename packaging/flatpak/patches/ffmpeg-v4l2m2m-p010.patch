@@ -1,0 +1,168 @@
+diff --git a/libavcodec/v4l2_buffers.c b/libavcodec/v4l2_buffers.c
+index 75f3738..ad47cfa 100644
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -340,6 +340,7 @@ static int v4l2_buffer_buf_to_swframe(AVFrame *frame, V4L2Buffer *avbuf)
+     switch (avbuf->context->av_pix_fmt) {
+     case AV_PIX_FMT_NV12:
+     case AV_PIX_FMT_NV21:
++    case AV_PIX_FMT_P010LE:
+         if (avbuf->num_planes > 1)
+             break;
+         frame->linesize[1] = avbuf->plane_info[0].bytesperline;
+diff --git a/libavcodec/v4l2_context.c b/libavcodec/v4l2_context.c
+index 96cd040..95a9d42 100644
+--- a/libavcodec/v4l2_context.c
++++ b/libavcodec/v4l2_context.c
+@@ -174,6 +174,53 @@ static int v4l2_start_decode(V4L2Context *ctx)
+  * returns 1 if reinit was successful, negative if it failed
+  * returns 0 if reinit was not executed
+  */
++#ifndef V4L2_PIX_FMT_QC10C
++#define V4L2_PIX_FMT_QC10C v4l2_fourcc('Q', '1', '0', 'C')
++#endif
++
++static uint32_t v4l2_pixelformat(const struct v4l2_format *fmt)
++{
++    return V4L2_TYPE_IS_MULTIPLANAR(fmt->type) ? fmt->fmt.pix_mp.pixelformat
++                                               : fmt->fmt.pix.pixelformat;
++}
++
++static void v4l2_set_pixelformat(struct v4l2_format *fmt, uint32_t pixelformat)
++{
++    if (V4L2_TYPE_IS_MULTIPLANAR(fmt->type))
++        fmt->fmt.pix_mp.pixelformat = pixelformat;
++    else
++        fmt->fmt.pix.pixelformat = pixelformat;
++}
++
++int ff_v4l2_context_take_p010(V4L2Context *ctx)
++{
++    V4L2m2mContext *s = ctx_to_m2mctx(ctx);
++    struct v4l2_format *fmt = &ctx->format;
++    uint32_t offered = v4l2_pixelformat(fmt);
++
++    if (offered != V4L2_PIX_FMT_QC10C)
++        return 0;
++
++    if (!s->p010) {
++        av_log(logger(ctx), AV_LOG_INFO, "%s offers %s; P010 was not requested\n",
++               ctx->name, av_fourcc2str(offered));
++        return 0;
++    }
++
++    v4l2_set_pixelformat(fmt, V4L2_PIX_FMT_P010);
++    if (ioctl(s->fd, VIDIOC_S_FMT, fmt) || v4l2_pixelformat(fmt) != V4L2_PIX_FMT_P010) {
++        av_log(logger(ctx), AV_LOG_WARNING, "%s offers %s and refused P010 (got %s)\n",
++               ctx->name, av_fourcc2str(offered), av_fourcc2str(v4l2_pixelformat(fmt)));
++        fmt->type = ctx->type;
++        ioctl(s->fd, VIDIOC_G_FMT, fmt);
++        return AVERROR(EINVAL);
++    }
++
++    av_log(logger(ctx), AV_LOG_INFO, "%s offers %s; P010 was accepted\n",
++           ctx->name, av_fourcc2str(offered));
++    return 1;
++}
++
+ static int v4l2_handle_event(V4L2Context *ctx)
+ {
+     V4L2m2mContext *s = ctx_to_m2mctx(ctx);
+@@ -201,7 +248,15 @@ static int v4l2_handle_event(V4L2Context *ctx)
+         return 0;
+     }
+ 
+-    if (v4l2_resolution_changed(&s->capture, &cap_fmt)) {
++    if (s->p010 && v4l2_pixelformat(&cap_fmt) == V4L2_PIX_FMT_QC10C &&
++        s->capture.av_pix_fmt != AV_PIX_FMT_P010LE) {
++        av_log(logger(ctx), AV_LOG_INFO, "%s switched to %s; asking for P010\n",
++               s->capture.name, av_fourcc2str(V4L2_PIX_FMT_QC10C));
++        s->capture.height = v4l2_get_height(&cap_fmt);
++        s->capture.width = v4l2_get_width(&cap_fmt);
++        s->capture.sample_aspect_ratio = v4l2_get_sar(&s->capture);
++        s->capture.av_pix_fmt = AV_PIX_FMT_P010LE;
++    } else if (v4l2_resolution_changed(&s->capture, &cap_fmt)) {
+         s->capture.height = v4l2_get_height(&cap_fmt);
+         s->capture.width = v4l2_get_width(&cap_fmt);
+         s->capture.sample_aspect_ratio = v4l2_get_sar(&s->capture);
+diff --git a/libavcodec/v4l2_context.h b/libavcodec/v4l2_context.h
+index fdd5cf5..df50599 100644
+--- a/libavcodec/v4l2_context.h
++++ b/libavcodec/v4l2_context.h
+@@ -111,6 +111,8 @@ int ff_v4l2_context_init(V4L2Context* ctx);
+  */
+ int ff_v4l2_context_set_format(V4L2Context* ctx);
+ 
++int ff_v4l2_context_take_p010(V4L2Context* ctx);
++
+ /**
+  * Queries the driver for a valid v4l2 format and copies it to the context.
+  *
+diff --git a/libavcodec/v4l2_fmt.c b/libavcodec/v4l2_fmt.c
+index 6df47e3..37aa049 100644
+--- a/libavcodec/v4l2_fmt.c
++++ b/libavcodec/v4l2_fmt.c
+@@ -51,6 +51,7 @@ static const struct fmt_conversion {
+     { AV_FMT(YUV410P),     AV_CODEC(RAWVIDEO),    V4L2_FMT(YUV410) },
+     { AV_FMT(YUV410P),     AV_CODEC(RAWVIDEO),    V4L2_FMT(YVU410) },
+     { AV_FMT(NV12),        AV_CODEC(RAWVIDEO),    V4L2_FMT(NV12) },
++    { AV_FMT(P010LE),      AV_CODEC(RAWVIDEO),    V4L2_FMT(P010) },
+     { AV_FMT(NONE),        AV_CODEC(MJPEG),       V4L2_FMT(MJPEG) },
+     { AV_FMT(NONE),        AV_CODEC(MJPEG),       V4L2_FMT(JPEG) },
+ #ifdef V4L2_PIX_FMT_SRGGB8
+diff --git a/libavcodec/v4l2_m2m.h b/libavcodec/v4l2_m2m.h
+index 43b518d..5b24c3d 100644
+--- a/libavcodec/v4l2_m2m.h
++++ b/libavcodec/v4l2_m2m.h
+@@ -80,6 +80,7 @@ typedef struct V4L2m2mContext {
+     unsigned warn_busy;
+     unsigned warn_pollerr;
+     unsigned warn_reject;
++    int p010;
+ } V4L2m2mContext;
+ 
+ void ff_v4l2_m2m_vp9_report(V4L2m2mContext *s, const char *when);
+@@ -91,6 +92,7 @@ typedef struct V4L2m2mPriv {
+ 
+     int num_output_buffers;
+     int num_capture_buffers;
++    int p010;
+ } V4L2m2mPriv;
+ 
+ /**
+diff --git a/libavcodec/v4l2_m2m_dec.c b/libavcodec/v4l2_m2m_dec.c
+index e5f6160..1d2994d 100644
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -62,9 +62,14 @@ static int v4l2_try_start(AVCodecContext *avctx)
+         return ret;
+     }
+ 
++    ff_v4l2_context_take_p010(capture);
++
+     /* 2.1 update the AVCodecContext */
+     avctx->pix_fmt = ff_v4l2_format_v4l2_to_avfmt(capture->format.fmt.pix_mp.pixelformat, AV_CODEC_ID_RAWVIDEO);
+     capture->av_pix_fmt = avctx->pix_fmt;
++    av_log(avctx, AV_LOG_INFO, "capture format %s (%s)\n",
++           av_fourcc2str(capture->format.fmt.pix_mp.pixelformat),
++           av_get_pix_fmt_name(avctx->pix_fmt) ?: "none");
+ 
+     /* 3. set the crop parameters */
+     selection.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+@@ -252,6 +257,7 @@ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
+ 
+     s->avctx = avctx;
+     s->vp9_track = avctx->codec_id == AV_CODEC_ID_VP9;
++    s->p010 = priv->p010;
+     ret = ff_v4l2_m2m_codec_init(priv);
+     if (ret) {
+         av_log(avctx, AV_LOG_ERROR, "can't configure decoder\n");
+@@ -331,6 +337,8 @@ static const AVOption options[] = {
+     V4L_M2M_DEFAULT_OPTS,
+     { "num_capture_buffers", "Number of buffers in the capture context",
+         OFFSET(num_capture_buffers), AV_OPT_TYPE_INT, {.i64 = 20}, 2, INT_MAX, FLAGS },
++    { "p010", "Ask for P010 when the decoder offers Qualcomm compressed 10-bit pictures",
++        OFFSET(p010), AV_OPT_TYPE_BOOL, {.i64 = 0}, 0, 1, FLAGS },
+     { NULL},
+ };
+ 

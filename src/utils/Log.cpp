@@ -102,10 +102,11 @@ void Log::Init()
   qDebug("Logging to %s", qPrintable(Paths::logDir(Names::MainName() + ".log")));
 
   // init logging.
+  const bool diagnostics = SettingsComponent::readPreinitValue(SETTINGS_SECTION_MAIN, "diagnostics").toBool();
   DestinationPtr dest = DestinationFactory::MakeFileDestination(
     Paths::logDir(Names::MainName() + ".log"),
     EnableLogRotationOnOpen,
-    MaxSizeBytes(1024 * 1024),
+    MaxSizeBytes((diagnostics ? 16 : 1) * 1024 * 1024),
     MaxOldLogCount(9));
 
   Logger::instance().addDestination(dest);
@@ -117,6 +118,8 @@ void Log::Init()
   QLOG_INFO() << "Starting Plex Media Player version:" << qPrintable(Version::GetVersionString()) << "build date:" << qPrintable(Version::GetBuildDate());
   QLOG_INFO() << qPrintable(QString("  Running on: %1 [%2] arch %3").arg(QSysInfo::prettyProductName()).arg(QSysInfo::kernelVersion()).arg(QSysInfo::currentCpuArchitecture()));
   QLOG_INFO() << "  Qt Version:" << QT_VERSION_STR << qPrintable(QString("[%1]").arg(QSysInfo::buildAbi()));
+  QLOG_INFO() << "  Log files rotate at" << (diagnostics ? 16 : 1) << "MB, diagnostics are"
+              << (diagnostics ? "on" : "off");
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

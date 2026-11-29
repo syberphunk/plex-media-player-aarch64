@@ -214,6 +214,7 @@ private:
   void handleMpvEvent(mpv_event *event);
   void reportSeekProgress(double sound);
   void reportPlaybackPace();
+  void reportPlaybackSummary();
   void resolveStereoFormat();
   void surveyCapability(bool stereoWanted);
   // Potentially switch the display refresh rate, and return true if the refresh rate
@@ -225,7 +226,7 @@ private:
   PlaybackInfo getPlaybackInfo();
   // Make the player prefer certain codecs over others.
   void setPreferredCodecs(const QList<CodecDriver>& codecs, const PlaybackInfo& info);
-  QStringList allowedVideoDecoders(const PlaybackInfo& info) const;
+  QStringList allowedVideoDecoders(const PlaybackInfo& info, bool& p010) const;
   // Determine the required codecs and possibly download them.
   // Call resume() when done.
   void startCodecsLoading(std::function<void()> resume);
@@ -282,6 +283,13 @@ private:
   qint64 m_paceSaidAt = 0;
   qint64 m_paceDropped = 0;
   qint64 m_paceLate = 0;
+  qint64 m_paceDelayed = 0;
+  qint64 m_paceCpu = -1;
+  qint64 m_playStartedAt = 0;
+  qint64 m_playCpu = -1;
+  QString m_paceDecoder;
+  QString m_pacePixels;
+  bool m_diagnostics = false;
 
   int m_loadfileIndexArg = -1;
 };

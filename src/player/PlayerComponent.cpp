@@ -3,6 +3,7 @@
 #include <Qt>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QRegularExpression>
@@ -40,6 +41,37 @@ static void wakeup_cb(void *context)
   PlayerComponent *player = (PlayerComponent *)context;
 
   emit player->onMpvEvents();
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+static qint64 processCpuTicks()
+{
+  QFile stat("/proc/self/stat");
+  if (!stat.open(QIODevice::ReadOnly))
+    return -1;
+
+  const QByteArray line = stat.readAll();
+  const int close = line.lastIndexOf(')');
+  if (close < 0)
+    return -1;
+
+  const QList<QByteArray> fields = line.mid(close + 2).split(' ');
+  if (fields.size() < 13)
+    return -1;
+
+  return fields[11].toLongLong() + fields[12].toLongLong();
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+static QString cpuShare(qint64 from, qint64 to, qint64 spanMs)
+{
+  const long hz = sysconf(_SC_CLK_TCK);
+  if (from < 0 || to < from || spanMs <= 0 || hz <= 0)
+    return QStringLiteral("processor time unreported");
+
+  const double percent = 100.0 * double(to - from) / double(hz) / (double(spanMs) / 1000.0);
+  return QStringLiteral("the player used %1% of one processor core")
+           .arg(QString::number(percent, 'f', 0));
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -85,8 +117,12 @@ bool PlayerComponent::componentInitialize()
   if (!m_mpv)
     throw FatalException(tr("Failed to load mpv."));
 
+  m_diagnostics = SettingsComponent::readPreinitValue(SETTINGS_SECTION_MAIN, "diagnostics").toBool();
+  const QString mpvLevels = m_diagnostics ? "all=v,vd=debug" : "all=info,ffmpeg=v";
   mpv_request_log_messages(m_mpv, "terminal-default");
-  mpv::qt::set_property(m_mpv, "msg-level", "all=v");
+  mpv::qt::set_property(m_mpv, "msg-level", mpvLevels);
+  QLOG_INFO() << "mpv logging" << qPrintable(mpvLevels) << "- diagnostics are"
+              << (m_diagnostics ? "on" : "off");
 
   // Configuration properties defined in the mpv.conf will override our
   // hardcoded properties below.
@@ -627,7 +663,7 @@ void PlayerComponent::reportPlaybackPace()
 
   const qint64 now = QDateTime::currentMSecsSinceEpoch();
   const qint64 span = now - m_paceSaidAt;
-  if (span < 30000)
+  if (span < (m_diagnostics ? 10000 : 30000))
     return;
 
   m_paceSaidAt = now;
@@ -638,23 +674,55 @@ void PlayerComponent::reportPlaybackPace()
   if (mpv::qt::is_error(dropped) || mpv::qt::is_error(late))
     return;
 
+  const QVariant delayed = mpv::qt::get_property(m_mpv, "vo-delayed-frame-count");
+  const QVariant shown = mpv::qt::get_property(m_mpv, "estimated-vf-fps");
   const qint64 droppedNow = dropped.toLongLong();
   const qint64 lateNow = late.toLongLong();
+  const qint64 delayedNow = mpv::qt::is_error(delayed) ? 0 : delayed.toLongLong();
+  const qint64 cpuNow = processCpuTicks();
+
+  m_paceDecoder = mpv::qt::get_property(m_mpv, "current-tracks/video/decoder").toString();
+  m_pacePixels = mpv::qt::get_property(m_mpv, "video-dec-params/pixelformat").toString();
 
   QLOG_INFO() << "Playback:"
               << qPrintable(mpv::qt::get_property(m_mpv, "video-format").toString())
-              << "decoded by"
-              << qPrintable(mpv::qt::get_property(m_mpv, "current-tracks/video/decoder").toString())
+              << "decoded by" << qPrintable(m_paceDecoder)
+              << "into" << qPrintable(m_pacePixels.isEmpty() ? QStringLiteral("unreported") : m_pacePixels)
+              << "pictures, hwdec"
+              << qPrintable(mpv::qt::get_property(m_mpv, "hwdec-current").toString())
               << "at"
               << (mpv::qt::is_error(rate) ? QStringLiteral("unreported")
                                           : QString::number(rate.toDouble(), 'f', 2))
-              << "frames a second in the file; in the last" << qRound(span / 1000.0)
+              << "frames a second in the file and"
+              << (mpv::qt::is_error(shown) ? QStringLiteral("unreported")
+                                           : QString::number(shown.toDouble(), 'f', 2))
+              << "leaving the filters; in the last" << qRound(span / 1000.0)
               << "seconds the decoder threw away" << droppedNow - m_paceDropped
-              << "frames and the display" << lateNow - m_paceLate
-              << "- totals" << droppedNow << "and" << lateNow;
+              << "frames, the display" << lateNow - m_paceLate
+              << "and" << delayedNow - m_paceDelayed << "were shown late;"
+              << qPrintable(cpuShare(m_paceCpu, cpuNow, span))
+              << "- totals" << droppedNow << "," << lateNow << "and" << delayedNow;
 
   m_paceDropped = droppedNow;
   m_paceLate = lateNow;
+  m_paceDelayed = delayedNow;
+  m_paceCpu = cpuNow;
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+void PlayerComponent::reportPlaybackSummary()
+{
+  if (!m_inPlayback || m_playStartedAt == 0)
+    return;
+
+  const qint64 span = QDateTime::currentMSecsSinceEpoch() - m_playStartedAt;
+  QLOG_INFO() << "Playback ended after" << qRound(span / 1000.0) << "seconds, decoded by"
+              << qPrintable(m_paceDecoder.isEmpty() ? QStringLiteral("unreported") : m_paceDecoder)
+              << "into" << qPrintable(m_pacePixels.isEmpty() ? QStringLiteral("unreported") : m_pacePixels)
+              << "pictures; as of the last report the decoder threw away" << m_paceDropped
+              << "frames, the display" << m_paceLate << "and" << m_paceDelayed
+              << "were shown late;" << qPrintable(cpuShare(m_playCpu, processCpuTicks(), span));
+  m_playStartedAt = 0;
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -669,6 +737,12 @@ void PlayerComponent::handleMpvEvent(mpv_event *event)
       m_paceSaidAt = QDateTime::currentMSecsSinceEpoch();
       m_paceDropped = 0;
       m_paceLate = 0;
+      m_paceDelayed = 0;
+      m_paceCpu = processCpuTicks();
+      m_playStartedAt = m_paceSaidAt;
+      m_playCpu = m_paceCpu;
+      m_paceDecoder.clear();
+      m_pacePixels.clear();
       XrPresenter::Get().resetProbe();
       break;
     }
@@ -676,6 +750,7 @@ void PlayerComponent::handleMpvEvent(mpv_event *event)
     {
       mpv_event_end_file *endFile = (mpv_event_end_file *)event->data;
 
+      reportPlaybackSummary();
       m_inPlayback = false;
       m_playbackCanceled = false;
       m_playbackError = "";
@@ -1891,12 +1966,15 @@ static int videoStreamBitDepth(const StreamInfo& stream)
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-QStringList PlayerComponent::allowedVideoDecoders(const PlaybackInfo& info) const
+QStringList PlayerComponent::allowedVideoDecoders(const PlaybackInfo& info, bool& p010) const
 {
+  p010 = false;
   if (m_videoDecoderPreference.isEmpty())
     return m_videoDecoderPreference;
 
   const int deviceDepth = SessionEnv::v4l2DecodeBitDepth();
+  const bool tenBit = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "tenBitHardwareDecoding").toBool();
+  QLOG_INFO() << "10-bit hardware decoding is" << (tenBit ? "on" : "off");
   QStringList excluded;
 
   QList<StreamInfo> streams = info.streams;
@@ -1929,13 +2007,24 @@ QStringList PlayerComponent::allowedVideoDecoders(const PlaybackInfo& info) cons
 
     QString reason;
     const int depth = videoStreamBitDepth(stream);
-    if (deviceDepth > 0 && depth > deviceDepth)
+    const bool tenBitCodec = tenBit && (stream.codec == "hevc" || stream.codec == "vp9");
+    const bool deeper = deviceDepth > 0 && depth > deviceDepth;
+    if (deeper && !(tenBitCodec && depth == 10))
       reason = QString("stream is %1 bit, decoder emits %2 bit").arg(depth).arg(deviceDepth);
     else if (stream.videoDolbyVision)
       reason = "Dolby Vision, which the decoder cannot process";
 
     if (reason.isEmpty())
+    {
+      if (tenBitCodec && !p010)
+      {
+        p010 = true;
+        QLOG_INFO() << "using" << qPrintable(decoder) << "for" << qPrintable(stream.codec)
+                    << "at" << qPrintable(depth > 0 ? QString::number(depth) : QStringLiteral("an unknown"))
+                    << "bit depth, and asking it for P010 if it offers compressed 10-bit pictures";
+      }
       continue;
+    }
 
     QLOG_INFO() << "not using" << qPrintable(decoder) << "for" << qPrintable(stream.codec)
                 << "profile" << qPrintable(stream.profile.isEmpty() ? QString("unknown")
@@ -1971,7 +2060,10 @@ void PlayerComponent::setPreferredCodecs(const QList<CodecDriver>& codecs, const
   // For simplicity, we don't distinguish between audio and video. The player
   // will ignore entries with mismatching media type.
   mpv::qt::set_property(m_mpv, "ad", opt);
-  mpv::qt::set_property(m_mpv, "vd", (allowedVideoDecoders(info) + items).join(","));
+  bool p010 = false;
+  const QStringList video = allowedVideoDecoders(info, p010);
+  mpv::qt::set_property(m_mpv, "vd-lavc-o", p010 ? "p010=1" : "");
+  mpv::qt::set_property(m_mpv, "vd", (video + items).join(","));
 }
 
 // For QVariant.
