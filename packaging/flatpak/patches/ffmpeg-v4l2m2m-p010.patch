@@ -11,7 +11,7 @@ index 75f3738..ad47cfa 100644
              break;
          frame->linesize[1] = avbuf->plane_info[0].bytesperline;
 diff --git a/libavcodec/v4l2_context.c b/libavcodec/v4l2_context.c
-index 96cd040..95a9d42 100644
+index 3435cff..281eed0 100644
 --- a/libavcodec/v4l2_context.c
 +++ b/libavcodec/v4l2_context.c
 @@ -174,6 +174,53 @@ static int v4l2_start_decode(V4L2Context *ctx)
@@ -111,10 +111,10 @@ index 6df47e3..37aa049 100644
      { AV_FMT(NONE),        AV_CODEC(MJPEG),       V4L2_FMT(JPEG) },
  #ifdef V4L2_PIX_FMT_SRGGB8
 diff --git a/libavcodec/v4l2_m2m.h b/libavcodec/v4l2_m2m.h
-index 43b518d..5b24c3d 100644
+index 3060ea8..6c6cff5 100644
 --- a/libavcodec/v4l2_m2m.h
 +++ b/libavcodec/v4l2_m2m.h
-@@ -80,6 +80,7 @@ typedef struct V4L2m2mContext {
+@@ -81,6 +81,7 @@ typedef struct V4L2m2mContext {
      unsigned warn_busy;
      unsigned warn_pollerr;
      unsigned warn_reject;
@@ -122,7 +122,7 @@ index 43b518d..5b24c3d 100644
  } V4L2m2mContext;
  
  void ff_v4l2_m2m_vp9_report(V4L2m2mContext *s, const char *when);
-@@ -91,6 +92,7 @@ typedef struct V4L2m2mPriv {
+@@ -92,6 +93,7 @@ typedef struct V4L2m2mPriv {
  
      int num_output_buffers;
      int num_capture_buffers;
@@ -131,7 +131,7 @@ index 43b518d..5b24c3d 100644
  
  /**
 diff --git a/libavcodec/v4l2_m2m_dec.c b/libavcodec/v4l2_m2m_dec.c
-index e5f6160..1d2994d 100644
+index f0d0567..1d0ea96 100644
 --- a/libavcodec/v4l2_m2m_dec.c
 +++ b/libavcodec/v4l2_m2m_dec.c
 @@ -62,9 +62,14 @@ static int v4l2_try_start(AVCodecContext *avctx)

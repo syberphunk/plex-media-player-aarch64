@@ -96,6 +96,34 @@ static quint32 btfWord(const QByteArray& data, qsizetype at)
   return value;
 }
 
+static void readMsmImportFromRelease(const QString& why)
+{
+  static const char* const k_fixedBuilds[] = {"g72c2485b7cd2", "gf5f94df90970"};
+
+  const QString release = QSysInfo::kernelVersion();
+  const QStringList parts = release.section('-', 0, 0).split('.');
+  const int major = parts.value(0).toInt();
+  const int minor = parts.value(1).toInt();
+
+  if (major > 7 || (major == 7 && minor >= 3))
+  {
+    g_msmImportFixed = 1;
+    g_msmImportReport = QStringLiteral("kernel %1 is 7.3 or later, so it has the msm dma-buf import fix (%2)").arg(release, why);
+    return;
+  }
+  for (const char* build : k_fixedBuilds)
+  {
+    if (release.contains(QLatin1String(build)))
+    {
+      g_msmImportFixed = 1;
+      g_msmImportReport = QStringLiteral("kernel %1 is a build known to have the msm dma-buf import fix (%2)").arg(release, why);
+      return;
+    }
+  }
+  g_msmImportFixed = -1;
+  g_msmImportReport = QStringLiteral("kernel %1 is not known to have the msm dma-buf import fix (%2)").arg(release, why);
+}
+
 static void readMsmImport()
 {
   g_msmImportFixed = -1;
@@ -103,7 +131,7 @@ static void readMsmImport()
   QFile file("/sys/kernel/btf/vmlinux");
   if (!file.open(QIODevice::ReadOnly))
   {
-    g_msmImportReport = QStringLiteral("no kernel type information (%1)").arg(file.errorString());
+    readMsmImportFromRelease(QStringLiteral("no kernel type information: %1").arg(file.errorString()));
     return;
   }
   const QByteArray data = file.readAll();
