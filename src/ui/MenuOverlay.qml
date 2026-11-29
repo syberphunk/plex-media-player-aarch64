@@ -49,6 +49,7 @@ FocusScope
   property bool diagnostics: settings ? settings.value("main", "diagnostics") === true : false
   property bool measuringBars: settings ? settings.value("main", "measuringBars") === true : false
   property bool tenBitDecoding: settings ? settings.value("video", "tenBitHardwareDecoding") === true : false
+  property bool zeroCopyDecoding: settings ? settings.value("video", "zeroCopyHardwareDecoding") !== false : true
   property bool reportPictures: false
 
   property bool steamOffer: false
@@ -1501,6 +1502,21 @@ FocusScope
             menu.tenBitDecoding = value
             if (settings)
               settings.setValue("video", "tenBitHardwareDecoding", value)
+          }
+        }
+
+        Toggle
+        {
+          width: parent.width
+          label: qsTr("Share decoded video with the GPU")
+          hint: qsTr("Experimental. Only used when the kernel has the msm dma-buf fix. "
+                     + "Off copies every decoded picture. Applies from the next video")
+          checked: menu.zeroCopyDecoding
+          onToggled: function(value)
+          {
+            menu.zeroCopyDecoding = value
+            if (settings)
+              settings.setValue("video", "zeroCopyHardwareDecoding", value)
           }
         }
 

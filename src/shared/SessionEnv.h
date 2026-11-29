@@ -16,6 +16,10 @@ namespace SessionEnv
 
   QString drmDriver();
 
+  int msmImportFixed();
+
+  QString msmImportReport();
+
   QString hostOsRelease(const QString& key);
 
   QString hostOsVersion();

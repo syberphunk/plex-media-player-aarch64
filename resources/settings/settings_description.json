@@ -325,6 +325,11 @@
         "hidden": true
       },
       {
+        "value": "zeroCopyHardwareDecoding",
+        "default": true,
+        "hidden": true
+      },
+      {
         "value": "deinterlace",
         "default": false
       },

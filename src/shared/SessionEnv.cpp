@@ -8,6 +8,9 @@
 #include <QSet>
 #include <QStringList>
 #include <QSysInfo>
+#include <QVector>
+
+#include <cstring>
 
 #if defined(Q_OS_LINUX) && __has_include(<linux/videodev2.h>)
 #define PMP_HAVE_V4L2 1
@@ -80,6 +83,136 @@ QString SessionEnv::drmDriver()
     }
   }
   return QString();
+}
+
+static int g_msmImportFixed = -2;
+static QString g_msmImportReport;
+
+static quint32 btfWord(const QByteArray& data, qsizetype at)
+{
+  quint32 value = 0;
+  if (at >= 0 && at + 4 <= data.size())
+    memcpy(&value, data.constData() + at, 4);
+  return value;
+}
+
+static void readMsmImport()
+{
+  g_msmImportFixed = -1;
+
+  QFile file("/sys/kernel/btf/vmlinux");
+  if (!file.open(QIODevice::ReadOnly))
+  {
+    g_msmImportReport = QStringLiteral("no kernel type information (%1)").arg(file.errorString());
+    return;
+  }
+  const QByteArray data = file.readAll();
+  if (data.size() < 24 || (btfWord(data, 0) & 0xffff) != 0xeb9f)
+  {
+    g_msmImportReport = QStringLiteral("kernel type information is unreadable");
+    return;
+  }
+
+  const quint32 hdrLen = btfWord(data, 4);
+  const qsizetype typeStart = hdrLen + btfWord(data, 8);
+  const qsizetype typeEnd = typeStart + btfWord(data, 12);
+  const qsizetype strStart = hdrLen + btfWord(data, 16);
+  const qsizetype strEnd = strStart + btfWord(data, 20);
+  if (typeEnd > data.size() || strEnd > data.size())
+  {
+    g_msmImportReport = QStringLiteral("kernel type information is truncated");
+    return;
+  }
+
+  auto name = [&](quint32 off) -> QByteArray {
+    if (strStart + off >= strEnd)
+      return QByteArray();
+    return QByteArray(data.constData() + strStart + off);
+  };
+
+  QVector<qsizetype> types;
+  types << 0;
+  qsizetype funcAt = -1;
+  for (qsizetype at = typeStart; at + 12 <= typeEnd;)
+  {
+    types << at;
+    const quint32 info = btfWord(data, at + 4);
+    const quint32 kind = (info >> 24) & 0x1f;
+    const quint32 vlen = info & 0xffff;
+    if (kind == 12 && funcAt < 0 && name(btfWord(data, at)) == "msm_gem_import")
+      funcAt = at;
+    at += 12;
+    switch (kind)
+    {
+      case 1: case 14: case 17: at += 4; break;
+      case 3: at += 12; break;
+      case 4: case 5: case 15: case 19: at += 12 * qsizetype(vlen); break;
+      case 6: case 13: at += 8 * qsizetype(vlen); break;
+      case 2: case 7: case 8: case 9: case 10: case 11: case 12: case 16: case 18: break;
+      default:
+        g_msmImportReport = QStringLiteral("kernel type information has an unknown kind %1").arg(kind);
+        return;
+    }
+  }
+
+  if (funcAt < 0)
+  {
+    g_msmImportReport = QStringLiteral("the kernel has no msm_gem_import");
+    return;
+  }
+
+  auto type = [&](quint32 id) -> qsizetype { return id < quint32(types.size()) ? types[id] : -1; };
+  auto kindOf = [&](qsizetype at) -> quint32 { return (btfWord(data, at + 4) >> 24) & 0x1f; };
+
+  const qsizetype proto = type(btfWord(data, funcAt + 8));
+  if (proto < 0 || kindOf(proto) != 13 || (btfWord(data, proto + 4) & 0xffff) < 2)
+  {
+    g_msmImportReport = QStringLiteral("msm_gem_import has an unexpected prototype");
+    return;
+  }
+
+  qsizetype arg = type(btfWord(data, proto + 12 + 8 + 4));
+  bool pointer = false;
+  while (arg >= 0)
+  {
+    const quint32 kind = kindOf(arg);
+    if (kind == 2 && !pointer)
+      pointer = true;
+    else if ((kind < 8 || kind > 11) && kind != 18)
+      break;
+    arg = type(btfWord(data, arg + 8));
+  }
+
+  const quint32 kind = arg >= 0 ? kindOf(arg) : 0;
+  const QByteArray target = (pointer && (kind == 4 || kind == 7)) ? name(btfWord(data, arg)) : QByteArray();
+  if (target == "dma_buf_attachment")
+  {
+    g_msmImportFixed = 1;
+    g_msmImportReport = QStringLiteral("msm_gem_import takes struct dma_buf_attachment *, the dma-buf import fix is present");
+  }
+  else if (target == "dma_buf")
+  {
+    g_msmImportFixed = 0;
+    g_msmImportReport = QStringLiteral("msm_gem_import takes struct dma_buf *, the dma-buf import fix is absent");
+  }
+  else
+  {
+    g_msmImportReport = QStringLiteral("msm_gem_import's second argument is %1").arg(
+      target.isEmpty() ? QStringLiteral("unrecognised") : QString::fromLatin1(target));
+  }
+}
+
+int SessionEnv::msmImportFixed()
+{
+  if (g_msmImportFixed == -2)
+    readMsmImport();
+  return g_msmImportFixed;
+}
+
+QString SessionEnv::msmImportReport()
+{
+  msmImportFixed();
+  return g_msmImportReport;
 }
 
 #ifdef PMP_HAVE_V4L2

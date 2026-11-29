@@ -1716,9 +1716,20 @@ void PlayerComponent::updateVideoSettings()
 
   if (hwdecMode == "auto" && SessionEnv::drmDriver().startsWith("msm"))
   {
-    QLOG_WARN() << "Adreno/msm: using hwdec=auto-copy instead of auto, to avoid the "
-                   "dma-buf import path that can lock up the GPU (SteamOS#2882)";
-    hwdecMode = "auto-copy";
+    const bool zeroCopy = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "zeroCopyHardwareDecoding").toBool();
+    const int fixed = SessionEnv::msmImportFixed();
+    QLOG_INFO() << "Adreno/msm:" << qPrintable(SessionEnv::msmImportReport())
+                << "- zero-copy decoding is" << (zeroCopy ? "on" : "off") << "in settings";
+    if (fixed == 1 && zeroCopy)
+    {
+      QLOG_INFO() << "Adreno/msm: keeping hwdec=auto, decoded frames are shared with the GPU without a copy";
+    }
+    else
+    {
+      QLOG_WARN() << "Adreno/msm: using hwdec=auto-copy instead of auto, to avoid the "
+                     "dma-buf import path that can lock up the GPU (SteamOS#2882)";
+      hwdecMode = "auto-copy";
+    }
   }
 
   setVideoProperty(QStringLiteral("hwdec"), hwdecMode);
