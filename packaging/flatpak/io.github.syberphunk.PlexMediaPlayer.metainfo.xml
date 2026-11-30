@@ -51,6 +51,46 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.58.0-aarch64.52" date="2026-11-30">
+      <description>
+        <p>Added:</p>
+        <ul>
+          <li>10-bit HEVC and VP9 video is decoded in hardware when the Steam Frame's
+              video decoder offers 10-bit output, as it does on SteamOS 0.5.11 Beta. On
+              other versions 10-bit video is decoded in software as before.</li>
+          <li>On SteamOS kernels that carry the Adreno dma-buf import fix, as 0.5.11 Beta
+              does, decoded video is passed to the GPU without a copy. Other kernels keep
+              copying each decoded picture.</li>
+          <li>Each playback ends with one log line giving its length, the decoder, the
+              dropped frames and the processor time used.</li>
+        </ul>
+        <p>Changed:</p>
+        <ul>
+          <li>With <em>Keep extra logs and pictures</em> on, the log records more detail
+              from the video player, log files grow to 16 MB before they rotate instead
+              of 1 MB, and dropped frames are recorded every 10 seconds instead of 30.
+              With it off, the log holds less detail from the video player than
+              before.</li>
+        </ul>
+        <p>Fixed:</p>
+        <ul>
+          <li>VP9 video plays smoothly on SteamOS 0.5.11 Beta. Its video decoder returns
+              an empty picture marked as an error for each hidden VP9 frame; these
+              pictures are now discarded before they reach the screen.</li>
+        </ul>
+        <p>Known:</p>
+        <ul>
+          <li>The 3D screen curves more sharply than it should, and its resize handles
+              do not meet the edges of the picture.</li>
+          <li>Below 1920x1080 the 3D picture and the playback controls are softer, because
+              Steam scales the window up to fill the screen. 1920x1080 gives the sharpest
+              picture.</li>
+          <li>Resuming some .ts recordings part way through does not start playback.
+              Playing them from the beginning works, and so does seeking once they are
+              playing.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.58.0-aarch64.51" date="2026-11-17">
       <description>
         <p>Fixed:</p>
