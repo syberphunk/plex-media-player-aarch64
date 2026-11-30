@@ -499,16 +499,10 @@ void MenuComponent::saveProblemReport(bool pictures)
   summary += "Operating system\n  " + hostRelease() + "\n\n";
   summary += "Steam\n  " + SteamComponent::Get().report() + "\n\n";
   summary += QString("Diagnostics\n  Keep extra logs and pictures: %1\n  Log level: %2\n"
-                     "  10-bit hardware decoding: %3\n"
-                     "  Share decoded video with the GPU: %4\n"
-                     "  Kernel: %5\n")
+                     "  Kernel: %3\n")
                .arg(SettingsComponent::Get().value(SETTINGS_SECTION_MAIN, "diagnostics").toBool()
                       ? "on" : "off")
                .arg(SettingsComponent::Get().value(SETTINGS_SECTION_MAIN, "logLevel").toString())
-               .arg(SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "tenBitHardwareDecoding").toBool()
-                      ? "on" : "off")
-               .arg(SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "zeroCopyHardwareDecoding").toBool()
-                      ? "on" : "off")
                .arg(SessionEnv::msmImportReport());
 
   const QString directory = ProblemReport::defaultDirectory();

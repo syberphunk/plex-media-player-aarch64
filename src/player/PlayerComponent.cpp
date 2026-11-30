@@ -1716,11 +1716,8 @@ void PlayerComponent::updateVideoSettings()
 
   if (hwdecMode == "auto" && SessionEnv::drmDriver().startsWith("msm"))
   {
-    const bool zeroCopy = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "zeroCopyHardwareDecoding").toBool();
-    const int fixed = SessionEnv::msmImportFixed();
-    QLOG_INFO() << "Adreno/msm:" << qPrintable(SessionEnv::msmImportReport())
-                << "- zero-copy decoding is" << (zeroCopy ? "on" : "off") << "in settings";
-    if (fixed == 1 && zeroCopy)
+    QLOG_INFO() << "Adreno/msm:" << qPrintable(SessionEnv::msmImportReport());
+    if (SessionEnv::msmImportFixed() == 1)
     {
       QLOG_INFO() << "Adreno/msm: keeping hwdec=auto, decoded frames are shared with the GPU without a copy";
     }
@@ -1984,8 +1981,6 @@ QStringList PlayerComponent::allowedVideoDecoders(const PlaybackInfo& info, bool
     return m_videoDecoderPreference;
 
   const int deviceDepth = SessionEnv::v4l2DecodeBitDepth();
-  const bool tenBit = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "tenBitHardwareDecoding").toBool();
-  QLOG_INFO() << "10-bit hardware decoding is" << (tenBit ? "on" : "off");
   QStringList excluded;
 
   QList<StreamInfo> streams = info.streams;
@@ -2018,9 +2013,9 @@ QStringList PlayerComponent::allowedVideoDecoders(const PlaybackInfo& info, bool
 
     QString reason;
     const int depth = videoStreamBitDepth(stream);
-    const bool tenBitCodec = tenBit && (stream.codec == "hevc" || stream.codec == "vp9");
+    const bool tenBitCodec = deviceDepth >= 10 && (stream.codec == "hevc" || stream.codec == "vp9");
     const bool deeper = deviceDepth > 0 && depth > deviceDepth;
-    if (deeper && !(tenBitCodec && depth == 10))
+    if (deeper)
       reason = QString("stream is %1 bit, decoder emits %2 bit").arg(depth).arg(deviceDepth);
     else if (stream.videoDolbyVision)
       reason = "Dolby Vision, which the decoder cannot process";

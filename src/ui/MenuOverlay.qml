@@ -48,8 +48,6 @@ FocusScope
 
   property bool diagnostics: settings ? settings.value("main", "diagnostics") === true : false
   property bool measuringBars: settings ? settings.value("main", "measuringBars") === true : false
-  property bool tenBitDecoding: settings ? settings.value("video", "tenBitHardwareDecoding") === true : false
-  property bool zeroCopyDecoding: settings ? settings.value("video", "zeroCopyHardwareDecoding") !== false : true
   property bool reportPictures: false
 
   property bool steamOffer: false
@@ -1487,36 +1485,6 @@ FocusScope
               settings.setValue("main", "diagnostics", value)
               settings.setValue("main", "logLevel", value ? "trace" : "debug")
             }
-          }
-        }
-
-        Toggle
-        {
-          width: parent.width
-          label: qsTr("Decode 10-bit video in hardware")
-          hint: qsTr("Experimental. Off sends 10-bit HEVC and VP9 to software decoding. "
-                     + "Applies from the next video")
-          checked: menu.tenBitDecoding
-          onToggled: function(value)
-          {
-            menu.tenBitDecoding = value
-            if (settings)
-              settings.setValue("video", "tenBitHardwareDecoding", value)
-          }
-        }
-
-        Toggle
-        {
-          width: parent.width
-          label: qsTr("Share decoded video with the GPU")
-          hint: qsTr("Experimental. Only used when the kernel has the msm dma-buf fix. "
-                     + "Off copies every decoded picture. Applies from the next video")
-          checked: menu.zeroCopyDecoding
-          onToggled: function(value)
-          {
-            menu.zeroCopyDecoding = value
-            if (settings)
-              settings.setValue("video", "zeroCopyHardwareDecoding", value)
           }
         }
 

@@ -11,7 +11,7 @@ index 75f3738..ad47cfa 100644
              break;
          frame->linesize[1] = avbuf->plane_info[0].bytesperline;
 diff --git a/libavcodec/v4l2_context.c b/libavcodec/v4l2_context.c
-index 3435cff..281eed0 100644
+index dd88892..286eda0 100644
 --- a/libavcodec/v4l2_context.c
 +++ b/libavcodec/v4l2_context.c
 @@ -174,6 +174,53 @@ static int v4l2_start_decode(V4L2Context *ctx)
