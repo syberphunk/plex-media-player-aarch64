@@ -6,12 +6,12 @@
 | --- | --- | --- |
 | Plex Media Player | `d9685b2` | https://github.com/plexinc/plex-media-player |
 | Plex Desktop web client | 1.115.0.426-4e960a1d | https://www.plex.tv/media-server-downloads/#plex-app |
-| FFmpeg | 9.0.2 | https://ffmpeg.org |
-| hwdata | v0.412 | https://github.com/vcrhonek/hwdata |
+| FFmpeg | 9.0.3 | https://ffmpeg.org |
+| hwdata | v0.414 | https://github.com/vcrhonek/hwdata |
 | libass | 0.17.5 | https://github.com/libass/libass |
 | libdisplay-info | 0.4.0 | https://gitlab.freedesktop.org/emersion/libdisplay-info |
-| libplacebo | v7.360.1 | https://code.videolan.org/videolan/libplacebo |
-| mpv (libmpv) | v0.41.0 | https://github.com/mpv-player/mpv |
+| libplacebo | v7.387.0 | https://code.videolan.org/videolan/libplacebo |
+| mpv (libmpv) | v0.42.0 | https://github.com/mpv-player/mpv |
 | OpenXR-SDK (loader) | 1.1.65 | https://github.com/KhronosGroup/OpenXR-SDK |
 | zlib (libz, minizip) | 1.4 | https://zlib.net |
 | org.kde.Platform / org.kde.Sdk | 6.11 | https://invent.kde.org/packaging/flatpak-kde-runtime |
