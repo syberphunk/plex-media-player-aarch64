@@ -34,7 +34,7 @@ PLEX_TARBALL = ("https://downloads.plex.tv/plex-desktop/%s/linux_tarball/"
                 "Plex-%s-linux-x86_64.tar.bz2")
 
 BASE_APP_REPO = "flathub/io.qt.qtwebengine.BaseApp"
-BASE_APP_COMMIT = "ab059370c5faf2f7579cfad6eebedad167024886"
+BASE_APP_COMMIT = "d4b6bbbea856433363c7f03cb12b0a47060c32bb"
 
 WORKFLOWS = os.path.join(REPO, ".github", "workflows")
 
