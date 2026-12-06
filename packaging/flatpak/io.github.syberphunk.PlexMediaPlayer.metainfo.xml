@@ -51,6 +51,30 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.58.0-aarch64.53" date="2026-12-06">
+      <description>
+        <p>Changed:</p>
+        <ul>
+          <li>Updated FFmpeg to 9.0.3, mpv to 0.42.0, libplacebo to 7.387.0 and hwdata
+              to 0.414.</li>
+          <li>VP9 video still plays and seeks properly with the updated FFmpeg on SteamOS
+              0.5.11.</li>
+        </ul>
+        <p>Known:</p>
+        <ul>
+          <li>The 3D screen curves more sharply than it should, and its resize handles
+              do not meet the edges of the picture.</li>
+          <li>Below 1920x1080 the 3D picture and the playback controls are softer, because
+              Steam scales the window up to fill the screen. 1920x1080 gives the sharpest
+              picture.</li>
+          <li>Resuming some .ts recordings part way through does not start playback.
+              Playing them from the beginning works, and so does seeking once they are
+              playing.</li>
+          <li>A potential problem involving side by side video with a non-standard aspect
+              ratio is being investigated.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.58.0-aarch64.52" date="2026-11-30">
       <description>
         <p>Added:</p>
