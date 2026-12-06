@@ -1,6 +1,6 @@
 diff -ru ../a/libavcodec/v4l2_context.c ffmpeg-9.0.3/libavcodec/v4l2_context.c
---- a/libavcodec/v4l2_context.c	2026-12-06 17:18:14.747579737 +0000
-+++ b/libavcodec/v4l2_context.c	2026-12-06 17:18:31.781697342 +0000
+--- a/libavcodec/v4l2_context.c	2026-12-06 19:46:51.178622311 +0000
++++ b/libavcodec/v4l2_context.c	2026-12-06 19:46:51.179847246 +0000
 @@ -442,7 +442,7 @@
          ret = poll(&pfd, 1, timeout);
          if (ret > 0)
@@ -11,9 +11,15 @@ diff -ru ../a/libavcodec/v4l2_context.c ffmpeg-9.0.3/libavcodec/v4l2_context.c
          return NULL;
      }
 diff -ru ../a/libavcodec/v4l2_m2m_dec.c ffmpeg-9.0.3/libavcodec/v4l2_m2m_dec.c
---- a/libavcodec/v4l2_m2m_dec.c	2026-12-06 17:18:14.747656271 +0000
-+++ b/libavcodec/v4l2_m2m_dec.c	2026-12-06 17:18:31.782179993 +0000
-@@ -26,6 +26,7 @@
+--- a/libavcodec/v4l2_m2m_dec.c	2026-12-06 19:46:51.181082619 +0000
++++ b/libavcodec/v4l2_m2m_dec.c	2026-12-06 19:46:51.182321149 +0000
+@@ -22,10 +22,13 @@
+  */
+ 
+ #include <linux/videodev2.h>
++#include <poll.h>
++#include <string.h>
+ #include <sys/ioctl.h>
  #include "libavutil/pixfmt.h"
  #include "libavutil/pixdesc.h"
  #include "libavutil/opt.h"
@@ -21,16 +27,55 @@ diff -ru ../a/libavcodec/v4l2_m2m_dec.c ffmpeg-9.0.3/libavcodec/v4l2_m2m_dec.c
  #include "libavcodec/avcodec.h"
  #include "codec_internal.h"
  #include "libavcodec/decode.h"
-@@ -34,6 +35,8 @@
+@@ -34,6 +37,37 @@
  #include "v4l2_m2m.h"
  #include "v4l2_fmt.h"
  
 +static void v4l2_requeue_capture(V4L2m2mContext *s);
 +
++static int v4l2_vp9_hold(V4L2m2mContext *s)
++{
++    struct pollfd pfd = { .fd = s->fd, .events = POLLPRI };
++    struct v4l2_event evt;
++    int64_t ms;
++
++    while (poll(&pfd, 1, s->vp9_seek_pkts ? 20 : 0) > 0 && (pfd.revents & POLLPRI)) {
++        memset(&evt, 0, sizeof(evt));
++        if (ioctl(s->fd, VIDIOC_DQEVENT, &evt))
++            break;
++        ms = (av_gettime_relative() - s->vp9_seek_at) / 1000;
++        av_log(s->avctx, AV_LOG_INFO, "vp9: event %u %"PRId64" ms after the seek, %u packets sent\n",
++               evt.type, ms, s->vp9_seek_pkts);
++        if (evt.type == V4L2_EVENT_SOURCE_CHANGE) {
++            s->vp9_hold = 0;
++            return 0;
++        }
++    }
++
++    ms = (av_gettime_relative() - s->vp9_seek_at) / 1000;
++    if (ms < 1000)
++        return 1;
++
++    av_log(s->avctx, AV_LOG_WARNING, "vp9: no source change %"PRId64" ms after the seek, %u packets sent; "
++           "starting capture anyway\n", ms, s->vp9_seek_pkts);
++    s->vp9_hold = 0;
++    return 0;
++}
++
  static int v4l2_try_start(AVCodecContext *avctx)
  {
      V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
-@@ -104,6 +107,8 @@
+@@ -54,6 +88,9 @@
+     if (capture->streamon)
+         return 0;
+ 
++    if (s->vp9_hold && v4l2_vp9_hold(s))
++        return 0;
++
+     /* 2. get the capture format */
+     capture->format.type = capture->type;
+     ret = ioctl(s->fd, VIDIOC_G_FMT, &capture->format);
+@@ -104,6 +141,8 @@
          return ret;
      }
  
@@ -39,7 +84,7 @@ diff -ru ../a/libavcodec/v4l2_m2m_dec.c ffmpeg-9.0.3/libavcodec/v4l2_m2m_dec.c
      return 0;
  }
  
-@@ -173,6 +178,48 @@
+@@ -173,6 +212,48 @@
             when, s->vp9_hidden_sent, s->vp9_hidden_dropped, s->vp9_repeat_dropped, s->vp9_error_dropped, s->vp9_late);
  }
  
@@ -88,7 +133,7 @@ diff -ru ../a/libavcodec/v4l2_m2m_dec.c ffmpeg-9.0.3/libavcodec/v4l2_m2m_dec.c
  static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
  {
      V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
-@@ -208,8 +255,10 @@
+@@ -208,12 +289,16 @@
      }
  
      /* if EAGAIN don't unref packet and try to enqueue in the next iteration */
@@ -100,13 +145,28 @@ diff -ru ../a/libavcodec/v4l2_m2m_dec.c ffmpeg-9.0.3/libavcodec/v4l2_m2m_dec.c
  
      if (!s->draining) {
          ret = v4l2_try_start(avctx);
-@@ -222,7 +271,12 @@
+         if (ret) {
++            if (s->vp9_track)
++                av_log(avctx, AV_LOG_WARNING, "vp9: the decoder did not start: %s\n", av_err2str(ret));
+             /* can't recover */
+             if (ret != AVERROR(ENOMEM))
+                 ret = 0;
+@@ -221,8 +306,21 @@
+         }
      }
  
++    if (s->vp9_hold)
++        return AVERROR(EAGAIN);
++
  dequeue:
 -    return ff_v4l2_context_dequeue_frame(capture, frame, -1);
 +    if (!s->vp9_track)
 +        return ff_v4l2_context_dequeue_frame(capture, frame, -1);
++
++    if (s->draining && !capture->streamon) {
++        capture->done = 1;
++        return AVERROR_EOF;
++    }
 +
 +    ret = ff_v4l2_context_dequeue_frame(capture, frame, 500);
 +    v4l2_vp9_seek_check(s, !ret);
@@ -114,7 +174,7 @@ diff -ru ../a/libavcodec/v4l2_m2m_dec.c ffmpeg-9.0.3/libavcodec/v4l2_m2m_dec.c
  fail:
      av_packet_unref(&s->buf_pkt);
      return ret;
-@@ -318,7 +372,13 @@
+@@ -318,7 +416,14 @@
      output->done = 0;
      capture->done = 0;
  
@@ -123,6 +183,7 @@ diff -ru ../a/libavcodec/v4l2_m2m_dec.c ffmpeg-9.0.3/libavcodec/v4l2_m2m_dec.c
 +        s->vp9_seek_at = av_gettime_relative();
 +        s->vp9_seek_pkts = 0;
 +        s->vp9_seek_dumped = 0;
++        s->vp9_hold = !!capture->buffers;
 +    }
 +
 +    if (!capture->buffers || s->vp9_track)
@@ -130,15 +191,16 @@ diff -ru ../a/libavcodec/v4l2_m2m_dec.c ffmpeg-9.0.3/libavcodec/v4l2_m2m_dec.c
  
      ret = ff_v4l2_context_set_status(capture, VIDIOC_STREAMON);
 diff -ru ../a/libavcodec/v4l2_m2m.h ffmpeg-9.0.3/libavcodec/v4l2_m2m.h
---- a/libavcodec/v4l2_m2m.h	2026-12-06 17:18:14.747640066 +0000
-+++ b/libavcodec/v4l2_m2m.h	2026-12-06 17:18:31.781562512 +0000
-@@ -82,6 +82,9 @@
+--- a/libavcodec/v4l2_m2m.h	2026-12-06 19:46:51.183555064 +0000
++++ b/libavcodec/v4l2_m2m.h	2026-12-06 19:46:51.184743609 +0000
+@@ -82,6 +82,10 @@
      unsigned warn_pollerr;
      unsigned warn_reject;
      int p010;
 +    int64_t vp9_seek_at;
 +    unsigned vp9_seek_pkts;
 +    int vp9_seek_dumped;
++    int vp9_hold;
  } V4L2m2mContext;
  
  void ff_v4l2_m2m_vp9_report(V4L2m2mContext *s, const char *when);
