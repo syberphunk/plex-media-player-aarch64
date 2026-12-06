@@ -1,6 +1,7 @@
 #ifndef XRCOMPONENT_H
 #define XRCOMPONENT_H
 
+#include <QJsonObject>
 #include <QSize>
 #include <QString>
 
@@ -40,6 +41,10 @@ public:
   Q_PROPERTY(QString detectedLabel READ detectedLabel NOTIFY formatChanged)
   Q_PROPERTY(QString detectedSource READ detectedSource NOTIFY formatChanged)
   Q_PROPERTY(bool detectedStereo READ detectedStereo NOTIFY formatChanged)
+  Q_PROPERTY(QString alignment READ alignment WRITE setAlignment NOTIFY alignmentChanged)
+  Q_PROPERTY(QString alignmentMeasured READ alignmentMeasured NOTIFY alignmentChanged)
+  Q_PROPERTY(bool alignmentMeasuring READ alignmentMeasuring NOTIFY alignmentChanged)
+  Q_PROPERTY(int storedVideos READ storedVideos NOTIFY alignmentChanged)
 
   bool supported() const;
   bool enabled() const;
@@ -64,6 +69,14 @@ public:
   QString detectedSource() const { return m_detectedSource; }
   bool detectedStereo() const { return m_detectedStereo; }
 
+  QString alignment() const;
+  void setAlignment(const QString& value);
+  QString alignmentMeasured() const;
+  bool alignmentMeasuring() const;
+  int storedVideos() const { return int(m_videos.size()); }
+  Q_INVOKABLE void forgetVideos();
+  void setVideo(const QString& key);
+
   void setDetected(const QString& label, const QString& source, bool stereo);
   void clearDetected();
 
@@ -82,12 +95,18 @@ public:
 
   Q_SIGNAL void overrideChanged();
 
+  Q_SIGNAL void alignmentChanged();
+
   void noteActivity();
 
 private:
   explicit XrComponent(QObject* parent = nullptr);
 
   void probe(bool withSession);
+  void loadVideos();
+  void saveVideos();
+  void applyAlignment();
+  void takeMeasurement(bool measured, double shift, const QString& reading);
   void finish(const QString& error);
 
   QProcess* m_process = nullptr;
@@ -101,6 +120,8 @@ private:
   QString m_detectedLabel;
   QString m_detectedSource;
   bool m_detectedStereo = false;
+  QJsonObject m_videos;
+  QString m_video;
 };
 
 #endif

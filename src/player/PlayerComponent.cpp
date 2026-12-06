@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QGuiApplication>
 #include <QRegularExpression>
 #include <QWindow>
@@ -405,6 +406,31 @@ void PlayerComponent::probeLoadfileSignature()
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
+QString PlayerComponent::videoIdentity(const QString& url) const
+{
+  QString media = m_serverMediaInfo["id"].toString();
+  if (media.isEmpty())
+  {
+    const QVariantList parts = m_serverMediaInfo["Part"].toList();
+    if (!parts.isEmpty())
+      media = QStringLiteral("part/") + parts.first().toMap()["id"].toString();
+  }
+
+  const QUrl source(url);
+  QString identity;
+  if (!media.isEmpty() && media != QLatin1String("part/"))
+    identity = source.host() + QLatin1Char(':') + QString::number(source.port()) +
+               QStringLiteral("/media/") + media;
+  else if (source.path().startsWith(QLatin1String("/library/parts/")))
+    identity = source.host() + QLatin1Char(':') + QString::number(source.port()) + source.path();
+  else
+    return QString();
+
+  return QString::fromLatin1(
+    QCryptographicHash::hash(identity.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
 void PlayerComponent::queueMedia(const QString& url, const QVariantMap& options, const QVariantMap &metadata, const QString& audioStream, const QString& subtitleStream)
 {
   InputComponent::Get().cancelAutoRepeat();
@@ -413,6 +439,8 @@ void PlayerComponent::queueMedia(const QString& url, const QVariantMap& options,
   m_serverMediaInfo = metadata["media"].toMap();
 
   updateVideoSettings();
+
+  XrComponent::Get().setVideo(metadata["type"] == "music" ? QString() : videoIdentity(url));
 
   QUrl qurl = url;
   QString host = qurl.host();

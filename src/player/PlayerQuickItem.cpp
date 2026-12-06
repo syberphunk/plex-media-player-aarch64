@@ -24,6 +24,7 @@
 #include <QVector2D>
 #include <QVector3D>
 #include <QStringList>
+#include <QThreadPool>
 #include <QTimer>
 
 #include <mpv/render_gl.h>
@@ -33,6 +34,7 @@
 #include "shared/Paths.h"
 #include "utils/Utils.h"
 #include "xr/StereoFormat.h"
+#include "xr/StereoShift.h"
 #include "xr/XrPresenter.h"
 #include "xr/XrProtocol.h"
 
@@ -128,7 +130,8 @@ PlayerRenderer::PlayerRenderer(PlayerQuickItem* item)
   m_rulerShots(0),
   m_arrowProgram(nullptr), m_arrowVao(0),
   m_arrowFailed(false),
-  m_probeTarget(nullptr), m_probeWanted(false), m_probeRunning(false), m_probeTick(0)
+  m_probeTarget(nullptr), m_probeWanted(false), m_probeRunning(false), m_probeTick(0),
+  m_eyeShift(0.0), m_shiftWanted(false), m_shiftRound(0), m_shiftTick(0), m_shiftTarget(nullptr)
 {
   m_item->m_renderer = this;
 }
@@ -141,6 +144,8 @@ PlayerRenderer::~PlayerRenderer()
 
   delete m_probeTarget;
   m_probeTarget = nullptr;
+  delete m_shiftTarget;
+  m_shiftTarget = nullptr;
   delete m_windowShot;
   m_windowShot = nullptr;
   delete m_videoFbo;
@@ -277,6 +282,16 @@ void PlayerRenderer::syncStereo()
   m_stereoWanted = wanted;
   m_stereoPacking = presenter.packing();
   m_stereoSwapped = presenter.swapped();
+  const double shift = presenter.eyeShift();
+  if (shift != m_eyeShift)
+  {
+    m_shotReports = 0;
+    m_dumpsLeft = qMin(kFrameDumps, m_dumpBudget);
+    m_dumpWaits = 0;
+  }
+  m_eyeShift = shift;
+  m_shiftWanted = presenter.shiftWanted();
+  m_shiftRound = presenter.shiftRound();
   const QSize plane = presenter.panelPointer();
   const bool stretched = presenter.panelStretched();
   m_eyePlane = (stretched || presenter.panelPointerWide() > 1.0f) && plane.width() > 0 &&
@@ -368,6 +383,67 @@ void PlayerRenderer::probePicture(QOpenGLFramebufferObject* fbo)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
+void PlayerRenderer::measureShift()
+{
+  if (!m_shiftWanted || !m_stereoWanted || !m_playbackActive || !m_videoFbo ||
+      !m_videoFbo->isValid())
+    return;
+  if (m_stereoPacking != XrProtocol::SideBySide && m_stereoPacking != XrProtocol::OverUnder)
+    return;
+  if (++m_shiftTick % 24 != 0)
+    return;
+
+  QOpenGLContext* context = QOpenGLContext::currentContext();
+  if (!context)
+    return;
+
+  const int pw = m_videoFbo->width();
+  const int ph = m_videoFbo->height();
+  const bool across = m_stereoPacking == XrProtocol::SideBySide;
+  const int partWide = across ? pw / 2 : pw;
+  const int partTall = across ? ph : ph / 2;
+  if (partWide < 8 || partTall < 8)
+    return;
+
+  const int eyeWide = StereoShift::kEyeWidth;
+  const int eyeTall = qBound(64, int(qRound(double(eyeWide) * partTall / partWide)), 400);
+  if (m_shiftTarget && m_shiftTarget->size() != QSize(eyeWide * 2, eyeTall))
+  {
+    delete m_shiftTarget;
+    m_shiftTarget = nullptr;
+  }
+  if (!m_shiftTarget)
+    m_shiftTarget = new QOpenGLFramebufferObject(eyeWide * 2, eyeTall);
+  if (!m_shiftTarget->isValid())
+    return;
+
+  QOpenGLExtraFunctions* gl = context->extraFunctions();
+  gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, m_videoFbo->handle());
+  gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_shiftTarget->handle());
+  for (int part = 0; part < 2; ++part)
+  {
+    const int sx0 = across ? part * partWide : 0;
+    const int sy0 = across ? 0 : (1 - part) * partTall;
+    gl->glBlitFramebuffer(sx0, sy0, sx0 + partWide, sy0 + partTall, part * eyeWide, 0,
+                          (part + 1) * eyeWide, eyeTall, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  }
+
+  QVector<uint8_t> pixels(eyeWide * 2 * eyeTall * 4, 0);
+  gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, m_shiftTarget->handle());
+  gl->glReadPixels(0, 0, eyeWide * 2, eyeTall, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+  gl->glBindFramebuffer(GL_FRAMEBUFFER, m_videoFbo->handle());
+
+  const int round = m_shiftRound;
+  QThreadPool::globalInstance()->start([pixels, eyeWide, eyeTall, round]() {
+    const QVector<int> found = StereoShift::blocks(pixels.constData(), eyeWide, eyeTall);
+    QMetaObject::invokeMethod(
+      &XrPresenter::Get(),
+      [found, eyeWide, round]() { XrPresenter::Get().addShiftSample(round, found, eyeWide); },
+      Qt::QueuedConnection);
+  });
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
 double PlayerRenderer::meanLuma(QOpenGLExtraFunctions* gl, QOpenGLFramebufferObject* fbo)
 {
   if (!gl || !fbo || !fbo->isValid())
@@ -428,7 +504,8 @@ void PlayerRenderer::reportShot(QOpenGLExtraFunctions* gl)
               << qRound(m_eyePlane.height())
               << (m_eyeStretched ? "which the window is stretched over"
                                  : "which the window is fitted inside")
-              << "eye aspect" << m_eyeAspect;
+              << "eye aspect" << m_eyeAspect << "eye alignment" << m_eyeShift * 100.0
+              << "percent";
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -516,7 +593,19 @@ void PlayerRenderer::overlayVideo(QOpenGLExtraFunctions* gl)
       sy1 = sy0 + part;
     }
 
-    const QRect to = glRect(eyeVideo(eye));
+    QRectF onto = eyeVideo(eye);
+    const int wide = sx1 - sx0;
+    const int shift = qBound(-wide / 4, int(qRound(m_eyeShift * wide)), wide / 4);
+    if (shift != 0 && wide > 0)
+    {
+      const int trim = qAbs(shift);
+      sx0 += which == 0 ? qMax(0, -shift) : qMax(0, shift);
+      sx1 = sx0 + wide - trim;
+      const double kept = onto.width() * double(wide - trim) / double(wide);
+      onto = QRectF(onto.center().x() - kept / 2.0, onto.top(), kept, onto.height());
+    }
+
+    const QRect to = glRect(onto);
 
     gl->glBlitFramebuffer(sx0, sy1, sx1, sy0, to.left(), to.top(), to.left() + to.width(),
                           to.top() + to.height(), GL_COLOR_BUFFER_BIT, GL_LINEAR);
@@ -1034,6 +1123,7 @@ bool PlayerRenderer::renderPacked(QOpenGLFramebufferObject* target)
   mpv_render_context_render(m_mpvGL, params);
 
   probePicture(m_videoFbo);
+  measureShift();
 
   const int pw = m_videoFbo->width();
   const int ph = m_videoFbo->height();

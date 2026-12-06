@@ -4,9 +4,12 @@
 #include <QObject>
 #include <QSize>
 #include <QString>
+#include <QVector>
 
 #include <atomic>
 #include <stdint.h>
+
+#include "StereoShift.h"
 
 class QProcess;
 class QSocketNotifier;
@@ -55,9 +58,19 @@ public:
 
   Q_INVOKABLE void reportProbe(int packing);
 
+  void setEyeShift(double shift);
+  double eyeShift() const { return double(m_eyeShift.load()) / 10000.0; }
+  void wantShift();
+  void cancelShift();
+  bool shiftWanted() const { return m_shiftWanted; }
+  int shiftRound() const { return m_shiftRound; }
+  void addShiftSample(int round, const QVector<int>& found, int eyeWidth);
+
   Q_SIGNAL void failed();
 
   Q_SIGNAL void probed();
+
+  Q_SIGNAL void shiftMeasured(bool measured, double shift, const QString& reading);
 
   Q_SIGNAL void panelChanged();
 
@@ -84,6 +97,11 @@ private:
   std::atomic<int> m_probeResult{-1};
   std::atomic<int> m_probeWidth{0};
   std::atomic<int> m_probeHeight{0};
+
+  std::atomic<int> m_eyeShift{0};
+  std::atomic<bool> m_shiftWanted{false};
+  std::atomic<int> m_shiftRound{0};
+  StereoShift::Meter m_shiftMeter;
 
   std::atomic<int> m_windowWide{0};
   std::atomic<int> m_windowTall{0};

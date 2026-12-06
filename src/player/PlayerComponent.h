@@ -261,6 +261,7 @@ private:
   QStringList m_passthroughCodecs;
   QStringList m_videoDecoderPreference;
   QHash<QString, QVariant> m_videoProperties;
+  QString videoIdentity(const QString& url) const;
   QVariantMap m_serverMediaInfo;
   QString m_currentSubtitleStream;
   QString m_currentAudioStream;

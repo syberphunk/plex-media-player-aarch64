@@ -299,6 +299,30 @@ FocusScope
     return qsTr("Work it out per file")
   }
 
+  function alignmentOptions()
+  {
+    var list = [ { value: "auto", label: menu.alignmentLabel("auto") } ]
+    for (var i = -16; i <= 16; i++)
+    {
+      var value = (i * 0.5).toFixed(1)
+      list.push({ value: value, label: menu.alignmentLabel(value) })
+    }
+    return list
+  }
+
+  function alignmentLabel(value)
+  {
+    if (value !== "auto")
+      return (parseFloat(value) > 0 ? "+" : "") + value + "%"
+    if (!menu.xr)
+      return qsTr("Automatic")
+    if (menu.xr.alignmentMeasured.length > 0)
+      return qsTr("Automatic (measured %1%)").arg(menu.xr.alignmentMeasured)
+    if (menu.xr.alignmentMeasuring)
+      return qsTr("Automatic (measuring)")
+    return qsTr("Automatic")
+  }
+
   function packingStatusText()
   {
     if (!menu.xr)
@@ -1421,12 +1445,54 @@ FocusScope
           }
         }
 
+        Picker
+        {
+          width: parent.width
+          visible: menu.xr !== null && menu.xr.supported && menu.xr.enabled
+                   && menu.xr.detectedStereo
+          label: qsTr("Line up the eyes for this video")
+          hint: qsTr("Automatic measures it. Change it if the picture is hard to "
+                     + "focus on. Kept for this video only")
+          options: menu.alignmentOptions()
+          current: menu.xr ? menu.xr.alignment : "auto"
+          currentLabel: menu.alignmentLabel(menu.xr ? menu.xr.alignment : "auto")
+          onPicked: function(value)
+          {
+            if (menu.xr)
+              menu.xr.alignment = value
+          }
+        }
+
         Note
         {
           width: parent.width - Math.round(36 * menu.u)
           x: Math.round(18 * menu.u)
           visible: menu.xr !== null && menu.xr.supported && menu.xr.enabled
           text: menu.xrStatusText()
+        }
+
+        Item
+        {
+          width: parent.width
+          visible: menu.xr !== null && menu.xr.supported && menu.xr.enabled
+                   && menu.xr.storedVideos > 0
+          height: visible ? Math.round(96 * menu.u) : 0
+
+          Btn
+          {
+            anchors.left: parent.left
+            anchors.leftMargin: Math.round(18 * menu.u)
+            anchors.verticalCenter: parent.verticalCenter
+            label: qsTr("Forget eye alignment for %n video(s)", "",
+                        menu.xr ? menu.xr.storedVideos : 0)
+            hint: qsTr("Clears what was measured or chosen for each video")
+            minW: 330
+            onClicked:
+            {
+              if (menu.xr)
+                menu.xr.forgetVideos()
+            }
+          }
         }
 
         Item

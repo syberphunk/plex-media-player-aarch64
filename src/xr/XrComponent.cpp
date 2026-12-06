@@ -1,6 +1,11 @@
 #include "XrComponent.h"
 
+#include <QDir>
+#include <cmath>
+#include <QFile>
+#include <QJsonDocument>
 #include <QProcess>
+#include <QSaveFile>
 #include <QTimer>
 
 #include "QsLog.h"
@@ -9,6 +14,8 @@
 #include "XrPresenter.h"
 #include "XrSupport.h"
 #include "settings/SettingsComponent.h"
+#include "shared/Paths.h"
+#include "StereoShift.h"
 
 namespace
 {
@@ -16,6 +23,14 @@ namespace
   const char* const kKey = "stereoscopic";
   const char* const kFormatKey = "stereoscopic_format";
   const char* const kSwapKey = "stereoscopic_swap";
+  const char* const kVideosFile = "stereo-videos.json";
+  const char* const kManual = "manual";
+  const char* const kMeasured = "measured";
+
+  QString percent(double shift)
+  {
+    return QString::number(shift * 100.0, 'f', 1);
+  }
 
   const int kProbeTimeoutMs = 8000;
   const int kSessionTimeoutMs = 20000;
@@ -26,6 +41,8 @@ XrComponent::XrComponent(QObject* parent) : ComponentBase(parent)
 {
   connect(&XrPresenter::Get(), &XrPresenter::failed, this,
           [this]() { emit stateChanged(); });
+  connect(&XrPresenter::Get(), &XrPresenter::shiftMeasured, this,
+          &XrComponent::takeMeasurement);
 }
 
 QString XrComponent::presentError() const
@@ -44,7 +61,167 @@ bool XrComponent::componentInitialize()
   connect(&InputComponent::Get(), &InputComponent::receivedInput, this,
           &XrComponent::noteActivity);
 
+  loadVideos();
+
   return true;
+}
+
+void XrComponent::loadVideos()
+{
+  QFile file(Paths::dataDir(kVideosFile));
+  if (!file.exists())
+    return;
+  if (!file.open(QIODevice::ReadOnly))
+  {
+    QLOG_WARN() << "Stereoscopic: cannot read" << file.fileName();
+    return;
+  }
+
+  const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+  m_videos = doc.object();
+  QLOG_INFO() << "Stereoscopic: eye alignment stored for" << m_videos.size() << "videos";
+}
+
+void XrComponent::saveVideos()
+{
+  const QString path = Paths::dataDir(kVideosFile);
+  if (m_videos.isEmpty())
+  {
+    if (QFile::exists(path) && !QFile::remove(path))
+      QLOG_WARN() << "Stereoscopic: cannot remove" << path;
+    return;
+  }
+
+  QSaveFile file(path);
+  if (!file.open(QIODevice::WriteOnly) ||
+      file.write(QJsonDocument(m_videos).toJson(QJsonDocument::Compact)) < 0 || !file.commit())
+    QLOG_WARN() << "Stereoscopic: cannot write" << path;
+}
+
+void XrComponent::setVideo(const QString& key)
+{
+  m_video = key;
+  if (m_video.isEmpty())
+    QLOG_INFO() << "Stereoscopic: this item has no identity, eye alignment will not be stored";
+  else
+    QLOG_INFO() << "Stereoscopic: video" << qPrintable(m_video);
+  applyAlignment();
+}
+
+void XrComponent::applyAlignment()
+{
+  XrPresenter& presenter = XrPresenter::Get();
+  const QJsonObject entry = m_videos.value(m_video).toObject();
+
+  double applied = 0.0;
+  QString why;
+  if (entry.contains(kManual))
+  {
+    applied = entry.value(kManual).toDouble();
+    why = QStringLiteral("set by hand");
+    presenter.cancelShift();
+  }
+  else if (entry.contains(kMeasured))
+  {
+    const double measured = entry.value(kMeasured).toDouble();
+    applied = std::fabs(measured) >= StereoShift::kFloor ? measured : 0.0;
+    why = QStringLiteral("measured %1%").arg(percent(measured));
+    presenter.cancelShift();
+  }
+  else
+  {
+    why = QStringLiteral("not measured yet");
+    presenter.wantShift();
+  }
+
+  presenter.setEyeShift(applied);
+  QLOG_INFO() << "Stereoscopic: eye alignment" << qPrintable(percent(applied)) << "percent,"
+              << qPrintable(why);
+  emit alignmentChanged();
+}
+
+void XrComponent::takeMeasurement(bool measured, double shift, const QString& reading)
+{
+  if (!measured)
+  {
+    QLOG_INFO() << "Stereoscopic: eye alignment not measured -" << qPrintable(reading);
+    emit alignmentChanged();
+    return;
+  }
+
+  QLOG_INFO() << "Stereoscopic: eye alignment measured -" << qPrintable(reading)
+              << (std::fabs(shift) >= StereoShift::kFloor ? "- correcting it"
+                                                          : "- within bounds, left alone");
+
+  if (m_video.isEmpty())
+  {
+    XrPresenter::Get().setEyeShift(std::fabs(shift) >= StereoShift::kFloor ? shift : 0.0);
+    emit alignmentChanged();
+    return;
+  }
+
+  QJsonObject entry = m_videos.value(m_video).toObject();
+  entry.insert(kMeasured, shift);
+  m_videos.insert(m_video, entry);
+  saveVideos();
+  applyAlignment();
+}
+
+QString XrComponent::alignment() const
+{
+  const QJsonObject entry = m_videos.value(m_video).toObject();
+  if (!entry.contains(kManual))
+    return QStringLiteral("auto");
+  return percent(entry.value(kManual).toDouble());
+}
+
+void XrComponent::setAlignment(const QString& value)
+{
+  if (m_video.isEmpty() || alignment() == value)
+    return;
+
+  QJsonObject entry = m_videos.value(m_video).toObject();
+  if (value == QLatin1String("auto"))
+  {
+    entry.remove(kManual);
+  }
+  else
+  {
+    bool ok = false;
+    const double shift = value.toDouble(&ok) / 100.0;
+    if (!ok)
+      return;
+    entry.insert(kManual, shift);
+  }
+
+  if (entry.isEmpty())
+    m_videos.remove(m_video);
+  else
+    m_videos.insert(m_video, entry);
+  saveVideos();
+  QLOG_INFO() << "Stereoscopic: eye alignment chosen" << qPrintable(value);
+  applyAlignment();
+}
+
+QString XrComponent::alignmentMeasured() const
+{
+  const QJsonObject entry = m_videos.value(m_video).toObject();
+  if (!entry.contains(kMeasured))
+    return QString();
+  return percent(entry.value(kMeasured).toDouble());
+}
+
+bool XrComponent::alignmentMeasuring() const
+{
+  return XrPresenter::Get().shiftWanted();
+}
+
+void XrComponent::forgetVideos()
+{
+  QLOG_INFO() << "Stereoscopic: forgetting eye alignment for" << m_videos.size() << "videos";
+  m_videos = QJsonObject();
+  saveVideos();
+  applyAlignment();
 }
 
 void XrComponent::noteActivity()

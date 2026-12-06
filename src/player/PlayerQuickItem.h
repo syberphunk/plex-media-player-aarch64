@@ -57,6 +57,7 @@ private:
   void reportShot(QOpenGLExtraFunctions* gl);
   void dumpFrames(QOpenGLExtraFunctions* gl);
   void probePicture(QOpenGLFramebufferObject* fbo);
+  void measureShift();
 
   PlayerQuickItem* m_item;
   mpv::qt::Handle m_mpv;
@@ -100,6 +101,12 @@ private:
   bool m_probeWanted;
   bool m_probeRunning;
   int m_probeTick;
+
+  double m_eyeShift;
+  bool m_shiftWanted;
+  int m_shiftRound;
+  int m_shiftTick;
+  QOpenGLFramebufferObject* m_shiftTarget;
 };
 
 class PlayerQuickItem : public QQuickFramebufferObject
