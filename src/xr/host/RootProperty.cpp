@@ -26,11 +26,12 @@ namespace
 
   const long kMostItems = 16;
 
-  RootProperty::Reading reach(const char* name, Step step, const std::vector<uint32_t>& values)
+  RootProperty::Reading reach(const char* name, Step step, const std::vector<uint32_t>& values,
+                              const char* where)
   {
     RootProperty::Reading reading;
 
-    Display* display = XOpenDisplay(nullptr);
+    Display* display = XOpenDisplay(where);
     if (!display)
     {
       reading.trouble = "the X display would not open";
@@ -95,31 +96,31 @@ namespace
 
 namespace RootProperty
 {
-  Reading read(const char* name)
+  Reading read(const char* name, const char* display)
   {
-    return reach(name, Look, {});
+    return reach(name, Look, {}, display);
   }
 
   Reading write(const char* name, uint32_t value)
   {
-    return reach(name, Put, {value});
+    return reach(name, Put, {value}, nullptr);
   }
 
-  Reading writeAll(const char* name, const std::vector<uint32_t>& values)
+  Reading writeAll(const char* name, const std::vector<uint32_t>& values, const char* display)
   {
-    return reach(name, Put, values);
+    return reach(name, Put, values, display);
   }
 
-  Reading remove(const char* name)
+  Reading remove(const char* name, const char* display)
   {
-    return reach(name, Take, {});
+    return reach(name, Take, {}, display);
   }
 
-  Size rootSize()
+  Size rootSize(const char* where)
   {
     Size size;
 
-    Display* display = XOpenDisplay(nullptr);
+    Display* display = XOpenDisplay(where);
     if (!display)
     {
       size.trouble = "the X display would not open";
@@ -152,7 +153,7 @@ namespace RootProperty
 
 namespace RootProperty
 {
-  Reading read(const char*)
+  Reading read(const char*, const char*)
   {
     Reading reading;
     reading.trouble = "this build has no X11";
@@ -161,24 +162,24 @@ namespace RootProperty
 
   Reading write(const char*, uint32_t)
   {
-    return read(nullptr);
+    return read(nullptr, nullptr);
   }
 
-  Reading writeAll(const char*, const std::vector<uint32_t>&)
+  Reading writeAll(const char*, const std::vector<uint32_t>&, const char*)
   {
-    return read(nullptr);
+    return read(nullptr, nullptr);
   }
 
-  Size rootSize()
+  Size rootSize(const char*)
   {
     Size size;
     size.trouble = "this build has no X11";
     return size;
   }
 
-  Reading remove(const char*)
+  Reading remove(const char*, const char*)
   {
-    return read(nullptr);
+    return read(nullptr, nullptr);
   }
 }
 

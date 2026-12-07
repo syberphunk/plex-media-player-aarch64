@@ -25,11 +25,12 @@ namespace RootProperty
     std::string trouble;
   };
 
-  Reading read(const char* name);
+  Reading read(const char* name, const char* display = nullptr);
   Reading write(const char* name, uint32_t value);
-  Reading writeAll(const char* name, const std::vector<uint32_t>& values);
-  Reading remove(const char* name);
-  Size rootSize();
+  Reading writeAll(const char* name, const std::vector<uint32_t>& values,
+                   const char* display = nullptr);
+  Reading remove(const char* name, const char* display = nullptr);
+  Size rootSize(const char* display = nullptr);
 }
 
 #endif

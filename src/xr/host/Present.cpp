@@ -162,6 +162,12 @@ namespace
     int64_t since = 0;
   };
 
+  const char* appDisplay()
+  {
+    const char* text = getenv("PMP_XR_APP_DISPLAY");
+    return text && *text ? text : nullptr;
+  }
+
   uint32_t appidFromEnvironment()
   {
     static const char* const names[] = {"SteamGameId", "SteamAppId", "SteamOverlayGameId"};
@@ -2492,15 +2498,29 @@ namespace
       return false;
     }
 
-    const RootProperty::Reading server = RootProperty::read(kServerName);
-    if (!server.reached || !server.present)
+    const char* display = appDisplay();
+    if (!display)
     {
-      note("pmp-xr-host: %s cannot be read, %s, so the window keeps its width", kServerName,
-           server.reached ? "it is absent" : server.trouble.c_str());
+      note("pmp-xr-host: the app's X display is unknown, so the window keeps its width");
       return false;
     }
 
-    const RootProperty::Size root = RootProperty::rootSize();
+    const RootProperty::Reading server = RootProperty::read(kServerName, display);
+    if (!server.reached || !server.present)
+    {
+      note("pmp-xr-host: %s on display %s cannot be read, %s, so the window keeps its width",
+           kServerName, display, server.reached ? "it is absent" : server.trouble.c_str());
+      return false;
+    }
+
+    if (server.value == 0)
+    {
+      note("pmp-xr-host: display %s is server 0, Steam's own, so the window keeps its width",
+           display);
+      return false;
+    }
+
+    const RootProperty::Size root = RootProperty::rootSize(display);
     if (!root.reached)
     {
       note("pmp-xr-host: the root window size cannot be read, %s, so the window keeps its width",
@@ -2520,6 +2540,13 @@ namespace
     uint32_t eye = static_cast<uint32_t>(std::lround(static_cast<float>(root.tall) * shape));
     if (eye + 1 >= root.wide && eye <= root.wide + 1)
       eye = root.wide;
+    if (static_cast<float>(eye) > m_panelMouseWide + 1.0f)
+    {
+      note("pmp-xr-host: an eye box of %u by %u is already wider than the %.0f by %.0f plane, so "
+           "the window keeps its width",
+           eye, root.tall, m_panelMouseWide, m_panelMouseTall);
+      return false;
+    }
     if (eye < root.wide || 2 * eye > kWidestRoot)
     {
       note("pmp-xr-host: an eye box of %u by %u does not fit a root of at most %u, so the window "
@@ -2536,7 +2563,8 @@ namespace
     send(XrProtocol::Widen, nullptr);
 
     const RootProperty::Reading marked =
-      RootProperty::writeAll(kWideOurs, {m_wideServer, m_uiWide, m_uiTall, 2 * m_wideEye});
+      RootProperty::writeAll(kWideOurs, {m_wideServer, m_uiWide, m_uiTall, 2 * m_wideEye},
+                             display);
     if (!marked.reached)
     {
       note("pmp-xr-host: %s would not be set, %s, so the window keeps its width", kWideOurs,
@@ -2546,7 +2574,7 @@ namespace
     }
 
     const std::vector<uint32_t> mode = {m_wideServer, 2 * m_wideEye, m_uiTall, 1};
-    const RootProperty::Reading now = RootProperty::writeAll(kWideName, mode);
+    const RootProperty::Reading now = RootProperty::writeAll(kWideName, mode, display);
     m_wideWritten = true;
     if (!now.reached)
     {
@@ -2559,9 +2587,9 @@ namespace
     m_wide = WideAsked;
     m_wideAt = nowMs();
     m_wideBareSince = 0;
-    note("pmp-xr-host: %s on server %u was written as %u by %u, so each eye gets a %u by %u box "
-         "holding the %u by %u interface",
-         kWideName, m_wideServer, 2 * m_wideEye, m_uiTall, m_wideEye, m_uiTall, m_uiWide,
+    note("pmp-xr-host: %s on display %s, server %u, was written as %u by %u, so each eye gets a "
+         "%u by %u box holding the %u by %u interface",
+         kWideName, display, m_wideServer, 2 * m_wideEye, m_uiTall, m_wideEye, m_uiTall, m_uiWide,
          m_uiTall);
     return true;
   }
@@ -2572,17 +2600,17 @@ namespace
       return;
 
     const int64_t now = nowMs();
-    const RootProperty::Size root = RootProperty::rootSize();
+    const RootProperty::Size root = RootProperty::rootSize(appDisplay());
     const bool wide = root.reached && root.wide == 2 * m_wideEye && root.tall == m_uiTall;
 
     if (m_wide == WideAsked)
     {
       if (wide)
       {
-        m_wide = WideOn;
-        m_wideAt = now;
         note("pmp-xr-host: the root became %u by %u %d ms after %s was written", root.wide,
              root.tall, static_cast<int>(now - m_wideAt), kWideName);
+        m_wide = WideOn;
+        m_wideAt = now;
         return;
       }
 
@@ -2658,7 +2686,7 @@ namespace
     m_wideWritten = false;
 
     const std::vector<uint32_t> mode = {m_wideServer, m_uiWide, m_uiTall, 0};
-    const RootProperty::Reading now = RootProperty::writeAll(kWideName, mode);
+    const RootProperty::Reading now = RootProperty::writeAll(kWideName, mode, appDisplay());
     if (!now.reached)
       note("pmp-xr-host: %s could not be put back, %s", kWideName, now.trouble.c_str());
 
@@ -2666,7 +2694,7 @@ namespace
     RootProperty::Size root;
     while (true)
     {
-      root = RootProperty::rootSize();
+      root = RootProperty::rootSize(appDisplay());
       if (root.reached && root.wide == m_uiWide && root.tall == m_uiTall)
         break;
       if (nowMs() - from >= kWideBackMs)
@@ -2686,8 +2714,8 @@ namespace
 
   void Presenter::clearWide()
   {
-    RootProperty::remove(kWideName);
-    RootProperty::remove(kWideOurs);
+    RootProperty::remove(kWideName, appDisplay());
+    RootProperty::remove(kWideOurs, appDisplay());
   }
 
   void Presenter::hold()
@@ -3006,15 +3034,18 @@ namespace
     clearLever(m_scale);
     clearLever(m_filter);
 
-    const RootProperty::Reading wideLeft = RootProperty::read(kWideOurs);
+    const char* display = appDisplay();
+    const RootProperty::Reading wideLeft =
+      display ? RootProperty::read(kWideOurs, display) : RootProperty::Reading();
     if (wideLeft.reached && wideLeft.present && wideLeft.values.size() == 4)
     {
-      const RootProperty::Size root = RootProperty::rootSize();
+      const RootProperty::Size root = RootProperty::rootSize(display);
       const bool stillWide =
         root.reached && root.wide == wideLeft.values[3] && root.tall == wideLeft.values[2];
       if (stillWide)
         RootProperty::writeAll(kWideName, {wideLeft.values[0], wideLeft.values[1],
-                                           wideLeft.values[2], 0});
+                                           wideLeft.values[2], 0},
+                               display);
       clearWide();
       note("pmp-xr-host: an earlier run left the root widened, and it was %s",
            stillWide ? "put back" : "already back, so only the marker was taken away");

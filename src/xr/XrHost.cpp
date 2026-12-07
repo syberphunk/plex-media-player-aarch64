@@ -136,6 +136,10 @@ QStringList XrHost::spawnCommand(const QString& subcommand, int forwardFd)
     args << QStringLiteral("--forward-fd=%1").arg(forwardFd);
   args << QStringLiteral("--env=LD_LIBRARY_PATH=") + libraryPath().join(QLatin1Char(':'));
 
+  const QString display = qEnvironmentVariable("DISPLAY");
+  if (!display.isEmpty())
+    args << QStringLiteral("--env=PMP_XR_APP_DISPLAY=") + display;
+
   const QString manifest = runtimeManifest();
   if (!manifest.isEmpty())
     args << QStringLiteral("--env=XR_RUNTIME_JSON=") + manifest;
