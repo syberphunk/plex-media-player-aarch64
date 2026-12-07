@@ -2113,7 +2113,8 @@ namespace
              m_windowWide, m_windowTall, m_panelMouseWide, m_panelMouseTall);
     }
 
-    if (backed && !m_composeAsked && !settling && !wideHeld())
+    if (backed && !m_composeAsked && !settling && !wideHeld() &&
+        !(m_wideAllowed && m_wide == WideOff))
       askComposite();
 
     if (m_stereo && !m_carryFailed && wideHeld())
@@ -2553,6 +2554,13 @@ namespace
            "keeps its width",
            eye, root.tall, kWidestRoot);
       return false;
+    }
+
+    if (m_composeOurs)
+    {
+      dropComposite();
+      m_composeAsked = false;
+      m_composeAsks = 0;
     }
 
     m_wideServer = server.value;
