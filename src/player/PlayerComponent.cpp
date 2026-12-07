@@ -8,6 +8,7 @@
 #include <QCryptographicHash>
 #include <QGuiApplication>
 #include <QRegularExpression>
+#include <QThreadPool>
 #include <QWindow>
 
 #include "display/DisplayComponent.h"
@@ -21,6 +22,7 @@
 #include "PlayerQuickItem.h"
 #include "input/InputComponent.h"
 #include "xr/StereoFormat.h"
+#include "xr/StereoSampler.h"
 #include "xr/XrComponent.h"
 #include "system/CapabilityComponent.h"
 #include "xr/XrPresenter.h"
@@ -485,6 +487,50 @@ void PlayerComponent::queueMedia(const QString& url, const QVariantMap& options,
 
   command << extraArgs;
 
+  cancelSample();
+
+  const bool sample = metadata["type"] != "music" && XrComponent::Get().enabled() &&
+                      XrComponent::Get().supported() && !XrComponent::Get().sampled() &&
+                      (qurl.isLocalFile() ||
+                       qurl.path().startsWith(QLatin1String("/library/parts/")));
+  if (!sample)
+  {
+    startLoad(command);
+    return;
+  }
+
+  StereoSampler::Source source;
+  source.url = qurl.isLocalFile() ? qurl.toLocalFile() : qurl.toString(QUrl::FullyEncoded);
+  if (IsPlexDirectURL(host))
+    source.verifyHost = host;
+  source.userAgent = userAgent;
+  const QVariantList parts = m_serverMediaInfo["Part"].toList();
+  if (!parts.isEmpty())
+    source.hint =
+      StereoFormat::fromFileName(parts.first().toMap()["file"].toString(), QSize()).packing;
+
+  const int round = m_sampleRound;
+  const auto cancel = std::make_shared<std::atomic<bool>>(false);
+  m_sampleCancel = cancel;
+  QLOG_INFO() << "Stereoscopic: sampling the file before playback";
+
+  QThreadPool::globalInstance()->start([this, source, cancel, round, command]()
+  {
+    const StereoSampler::Result result = StereoSampler::sample(source, *cancel);
+    QMetaObject::invokeMethod(this, [this, result, round, command]()
+    {
+      if (round != m_sampleRound)
+        return;
+      m_sampleCancel.reset();
+      XrComponent::Get().takeSample(result);
+      startLoad(command);
+    }, Qt::QueuedConnection);
+  });
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+void PlayerComponent::startLoad(const QVariantList& command)
+{
   QVariant result = mpv::qt::command(m_mpv, command);
   if (mpv::qt::is_error(result))
   {
@@ -492,6 +538,18 @@ void PlayerComponent::queueMedia(const QString& url, const QVariantMap& options,
                  << "command was" << command;
     emit error(tr("Could not start playback."));
   }
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+void PlayerComponent::cancelSample()
+{
+  m_sampleRound++;
+  if (!m_sampleCancel)
+    return;
+
+  m_sampleCancel->store(true);
+  m_sampleCancel.reset();
+  QLOG_INFO() << "Stereoscopic: sampling before playback cancelled";
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -1093,6 +1151,7 @@ void PlayerComponent::play()
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void PlayerComponent::stop()
 {
+  cancelSample();
   QStringList args("stop");
   mpv::qt::command(m_mpv, args);
 }
@@ -1657,14 +1716,17 @@ void PlayerComponent::resolveStereoFormat()
 
   if (!detected.isStereo() && detected.packing != StereoFormat::Packing::Unsupported)
   {
+    const StereoFormat::Packing sampled = XrComponent::Get().sampledPicture();
     const int reading = XrPresenter::Get().probeResult();
-    if (reading >= 0)
+    if (sampled != StereoFormat::Packing::Unknown || reading >= 0)
     {
-      StereoFormat::Packing packing = StereoFormat::Packing::Mono;
-      if (reading == int(XrProtocol::SideBySide))
+      StereoFormat::Packing packing = sampled;
+      if (packing == StereoFormat::Packing::Unknown && reading == int(XrProtocol::SideBySide))
         packing = StereoFormat::Packing::SideBySide;
-      else if (reading == int(XrProtocol::OverUnder))
+      else if (packing == StereoFormat::Packing::Unknown && reading == int(XrProtocol::OverUnder))
         packing = StereoFormat::Packing::OverUnder;
+      else if (packing == StereoFormat::Packing::Unknown)
+        packing = StereoFormat::Packing::Mono;
 
       const StereoFormat::Layout picture = StereoFormat::fromPacking(packing, m_videoSize);
       if (picture.isStereo() || detected.packing == StereoFormat::Packing::Unknown)

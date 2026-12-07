@@ -10,7 +10,9 @@
 #include <QTimer>
 #include <QTextStream>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 
 #include "ComponentManager.h"
 #include "CodecsComponent.h"
@@ -235,6 +237,8 @@ private:
   QVariantList findStreamsForURL(const QString &url);
   void reselectStream(const QString &streamSelection, MediaType target);
   void probeLoadfileSignature();
+  void startLoad(const QVariantList& command);
+  void cancelSample();
 
   mpv::qt::Handle m_mpv;
 
@@ -293,6 +297,8 @@ private:
   bool m_diagnostics = false;
 
   int m_loadfileIndexArg = -1;
+  int m_sampleRound = 0;
+  std::shared_ptr<std::atomic<bool>> m_sampleCancel;
 };
 
 #endif // PLAYERCOMPONENT_H

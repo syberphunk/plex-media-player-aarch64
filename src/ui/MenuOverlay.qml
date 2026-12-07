@@ -316,10 +316,10 @@ FocusScope
       return (parseFloat(value) > 0 ? "+" : "") + value + "%"
     if (!menu.xr)
       return qsTr("Automatic")
+    if (menu.xr.alignmentFlat)
+      return qsTr("Automatic (no depth in this file)")
     if (menu.xr.alignmentMeasured.length > 0)
       return qsTr("Automatic (measured %1%)").arg(menu.xr.alignmentMeasured)
-    if (menu.xr.alignmentMeasuring)
-      return qsTr("Automatic (measuring)")
     return qsTr("Automatic")
   }
 

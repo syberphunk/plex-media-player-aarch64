@@ -6,6 +6,8 @@
 #include <QString>
 
 #include "ComponentManager.h"
+#include "StereoFormat.h"
+#include "StereoSampler.h"
 #include "utils/Utils.h"
 
 class QProcess;
@@ -43,7 +45,7 @@ public:
   Q_PROPERTY(bool detectedStereo READ detectedStereo NOTIFY formatChanged)
   Q_PROPERTY(QString alignment READ alignment WRITE setAlignment NOTIFY alignmentChanged)
   Q_PROPERTY(QString alignmentMeasured READ alignmentMeasured NOTIFY alignmentChanged)
-  Q_PROPERTY(bool alignmentMeasuring READ alignmentMeasuring NOTIFY alignmentChanged)
+  Q_PROPERTY(bool alignmentFlat READ alignmentFlat NOTIFY alignmentChanged)
   Q_PROPERTY(int storedVideos READ storedVideos NOTIFY alignmentChanged)
 
   bool supported() const;
@@ -72,10 +74,13 @@ public:
   QString alignment() const;
   void setAlignment(const QString& value);
   QString alignmentMeasured() const;
-  bool alignmentMeasuring() const;
+  bool alignmentFlat() const;
   int storedVideos() const { return int(m_videos.size()); }
   Q_INVOKABLE void forgetVideos();
   void setVideo(const QString& key);
+  bool sampled() const;
+  StereoFormat::Packing sampledPicture() const;
+  void takeSample(const StereoSampler::Result& result);
 
   void setDetected(const QString& label, const QString& source, bool stereo);
   void clearDetected();
@@ -105,8 +110,9 @@ private:
   void probe(bool withSession);
   void loadVideos();
   void saveVideos();
+  QJsonObject currentEntry() const;
+  void storeEntry(const QJsonObject& entry);
   void applyAlignment();
-  void takeMeasurement(bool measured, double shift, const QString& reading);
   void finish(const QString& error);
 
   QProcess* m_process = nullptr;
@@ -122,6 +128,7 @@ private:
   bool m_detectedStereo = false;
   QJsonObject m_videos;
   QString m_video;
+  QJsonObject m_unnamed;
 };
 
 #endif

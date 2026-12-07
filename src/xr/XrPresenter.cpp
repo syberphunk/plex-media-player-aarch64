@@ -346,31 +346,6 @@ void XrPresenter::setEyeShift(double shift)
   m_eyeShift = int(std::lround(shift * 10000.0));
 }
 
-void XrPresenter::wantShift()
-{
-  m_shiftMeter.reset();
-  m_shiftRound++;
-  m_shiftWanted = true;
-}
-
-void XrPresenter::cancelShift()
-{
-  m_shiftRound++;
-  m_shiftWanted = false;
-}
-
-void XrPresenter::addShiftSample(int round, const QVector<int>& found, int eyeWidth)
-{
-  if (!m_shiftWanted || round != m_shiftRound)
-    return;
-
-  if (!m_shiftMeter.add(found, eyeWidth))
-    return;
-
-  m_shiftWanted = false;
-  emit shiftMeasured(m_shiftMeter.measured(), m_shiftMeter.shift(), m_shiftMeter.reading());
-}
-
 void XrPresenter::request(const QSize& videoSize, uint32_t packing, bool swapped, double eyeAspect)
 {
   m_packing = packing;

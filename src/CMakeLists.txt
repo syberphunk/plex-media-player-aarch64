@@ -11,6 +11,8 @@ add_definitions(-DPREFIX="${CMAKE_INSTALL_PREFIX}")
 
 find_package(Breakpad)
 
+pkg_check_modules(LIBAV REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil)
+
 find_path(OPENXR_INCLUDE_DIR openxr/openxr.h)
 find_library(OPENXR_LIBRARY openxr_loader)
 if(OPENXR_INCLUDE_DIR AND OPENXR_LIBRARY)
@@ -164,6 +166,7 @@ target_link_libraries(${MAIN_TARGET}
   ${MINIZIP_LIBS}
   ${ZLIB_LIBRARIES}
   ${OPENXR_LIBS}
+  PkgConfig::LIBAV
 )
 
 if(ZLIB_FOUND)
