@@ -298,6 +298,7 @@ private:
 
   int m_loadfileIndexArg = -1;
   int m_sampleRound = 0;
+  int m_samplePause = -1;
   std::shared_ptr<std::atomic<bool>> m_sampleCancel;
 };
 

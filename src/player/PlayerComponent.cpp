@@ -512,6 +512,7 @@ void PlayerComponent::queueMedia(const QString& url, const QVariantMap& options,
   const int round = m_sampleRound;
   const auto cancel = std::make_shared<std::atomic<bool>>(false);
   m_sampleCancel = cancel;
+  m_samplePause = -1;
   QLOG_INFO() << "Stereoscopic: sampling the file before playback";
 
   QThreadPool::globalInstance()->start([this, source, cancel, round, command]()
@@ -523,7 +524,14 @@ void PlayerComponent::queueMedia(const QString& url, const QVariantMap& options,
         return;
       m_sampleCancel.reset();
       XrComponent::Get().takeSample(result);
-      startLoad(command);
+      QVariantList load = command;
+      if (m_samplePause >= 0)
+      {
+        QVariantMap args = load.last().toMap();
+        args.insert("pause", m_samplePause ? "yes" : "no");
+        load.last() = args;
+      }
+      startLoad(load);
     }, Qt::QueuedConnection);
   });
 }
@@ -1144,6 +1152,8 @@ void PlayerComponent::setVideoOnlyMode(bool enable)
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void PlayerComponent::play()
 {
+  if (m_sampleCancel)
+    m_samplePause = 0;
   QStringList args = (QStringList() << "set" << "pause" << "no");
   mpv::qt::command(m_mpv, args);
 }
@@ -1166,6 +1176,8 @@ void PlayerComponent::clearQueue()
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void PlayerComponent::pause()
 {
+  if (m_sampleCancel)
+    m_samplePause = 1;
   QStringList args = (QStringList() << "set" << "pause" << "yes");
   mpv::qt::command(m_mpv, args);
 }
