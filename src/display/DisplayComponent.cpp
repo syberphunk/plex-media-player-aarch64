@@ -13,6 +13,7 @@
 
 #include "dummy/DisplayManagerDummy.h"
 #include "input/InputComponent.h"
+#include "xr/XrPresenter.h"
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 DisplayComponent::DisplayComponent(QObject* parent) : ComponentBase(parent), m_initTimer(this)
@@ -73,6 +74,12 @@ bool DisplayComponent::componentInitialize()
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void DisplayComponent::monitorChange()
 {
+  if (XrPresenter::exists() && XrPresenter::Get().wideBusy())
+  {
+    QLOG_INFO() << "Monitor change while the window is widened for side by side, left alone.";
+    return;
+  }
+
   QLOG_INFO() << "Monitor change detected.";
 
   if (!m_initTimer.isSingleShot())

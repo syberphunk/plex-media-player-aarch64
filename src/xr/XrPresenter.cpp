@@ -1,5 +1,6 @@
 #include "XrPresenter.h"
 
+#include "settings/SettingsComponent.h"
 #include "system/CapabilityComponent.h"
 
 #include <QProcess>
@@ -89,6 +90,7 @@ void XrPresenter::tell(uint32_t type)
   message.swapped = m_swapped ? 1 : 0;
   message.windowWide = uint32_t(qMax(0, m_windowWide.load()));
   message.windowTall = uint32_t(qMax(0, m_windowTall.load()));
+  message.wideAllowed = m_wideAllowed ? 1 : 0;
   if (type == XrProtocol::Mark)
   {
     message.markAcrossMillionths = uint32_t(qMax(0, m_markAcross.load()));
@@ -213,6 +215,14 @@ void XrPresenter::readHost()
                   << (pointerWide > 1000 ? "spread about the middle of the window"
                                          : "used as delivered");
 
+    if (pointing && (message.wide != 0) != m_panelWide.load())
+    {
+      m_panelWide = message.wide != 0;
+      QLOG_INFO() << "Stereoscopic:"
+                  << (m_panelWide ? "each eye fills its own half of the widened window"
+                                  : "both eyes share the window at its own width");
+    }
+
     const bool spreading = pointing && pointerWide > 1000;
     const bool stretched = pointing && message.windowStretched != 0;
     if (pointing && (stretched != m_panelStretched.load() || pointerNews))
@@ -276,6 +286,25 @@ void XrPresenter::readHost()
       case XrProtocol::Pointer:
         break;
 
+      case XrProtocol::Widen:
+        if (message.eyeWide >= 2 && message.uiWide >= 2 && message.uiTall >= 2)
+        {
+          m_wideEye = int(message.eyeWide);
+          m_wideUiWide = int(message.uiWide);
+          m_wideUiTall = int(message.uiTall);
+          m_wideLeaving = false;
+          QLOG_INFO() << "Stereoscopic: the window is being widened to" << 2 * message.eyeWide
+                      << "by" << message.uiTall << "pixels, two eye boxes of" << message.eyeWide
+                      << "holding the interface at" << message.uiWide << "by" << message.uiTall;
+          emit wideChanged();
+        }
+        break;
+
+      case XrProtocol::Narrow:
+        m_panelWide = false;
+        leaveWide("the presenter gave the widened window up");
+        break;
+
       case XrProtocol::Flat:
         if (m_panelStereo)
           QLOG_INFO() << "Stereoscopic: the Plex panel is flat again, the window goes back";
@@ -311,6 +340,47 @@ void XrPresenter::note(const QString& reason, bool permanent)
     m_impossible = true;
     QLOG_INFO() << "Stereoscopic: nothing more will be tried in this session";
   }
+}
+
+void XrPresenter::leaveWide(const char* why)
+{
+  if (m_wideEye.load() <= 0 || m_wideLeaving.load())
+    return;
+
+  m_wideLeaving = true;
+  QLOG_INFO() << "Stereoscopic:" << why << "; the interface keeps its size until the window is"
+              << m_wideUiWide.load() << "wide again";
+  emit wideChanged();
+}
+
+QSize XrPresenter::wideInterface() const
+{
+  if (m_wideEye.load() <= 0)
+    return QSize();
+  return QSize(m_wideUiWide.load(), m_wideUiTall.load());
+}
+
+bool XrPresenter::wideBusy() const
+{
+  if (m_wideEye.load() > 0)
+    return true;
+  return m_wideEnded.isValid() && m_wideEnded.elapsed() < 3000;
+}
+
+void XrPresenter::endWide()
+{
+  if (m_wideEye.load() <= 0)
+    return;
+
+  QLOG_INFO() << "Stereoscopic: the window is" << m_wideUiWide.load() << "by"
+              << m_wideUiTall.load() << "again, so the interface follows the window";
+  m_wideEye = 0;
+  m_wideUiWide = 0;
+  m_wideUiTall = 0;
+  m_wideLeaving = false;
+  m_panelWide = false;
+  m_wideEnded.start();
+  emit wideChanged();
 }
 
 void XrPresenter::wantProbe(const QSize& videoSize)
@@ -352,6 +422,8 @@ void XrPresenter::request(const QSize& videoSize, uint32_t packing, bool swapped
   m_swapped = swapped;
   m_eyeAspect = eyeAspect;
   m_videoSize = videoSize;
+  m_wideAllowed = SettingsComponent::Get().value(QStringLiteral("video"),
+                                                 QStringLiteral("stereoscopic_wide")).toBool();
 
   if (m_impossible)
   {
@@ -419,6 +491,8 @@ void XrPresenter::shutdown()
 
   m_wanted = false;
   m_panelStereo = false;
+  m_panelWide = false;
+  leaveWide("the presenter is gone");
 
   if (m_notifier)
   {

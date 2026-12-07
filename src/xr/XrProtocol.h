@@ -6,7 +6,7 @@
 namespace XrProtocol
 {
   const uint32_t kMagic = 0x58504d50;
-  const uint32_t kVersion = 9;
+  const uint32_t kVersion = 10;
   const int kSocketFd = 3;
   const int kReasonLength = 96;
 
@@ -18,7 +18,9 @@ namespace XrProtocol
     Flat = 4,
     Failed = 5,
     Pointer = 6,
-    Mark = 7
+    Mark = 7,
+    Widen = 8,
+    Narrow = 9
   };
 
   enum Packing : uint32_t
@@ -67,6 +69,12 @@ namespace XrProtocol
     uint32_t markAcrossMillionths;
     uint32_t markDownMillionths;
     uint32_t markSay;
+
+    uint32_t wideAllowed;
+    uint32_t wide;
+    uint32_t eyeWide;
+    uint32_t uiWide;
+    uint32_t uiTall;
 
     char reason[kReasonLength];
   };

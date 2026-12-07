@@ -444,6 +444,10 @@ void PlayerRenderer::reportShot(QOpenGLExtraFunctions* gl)
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 QRectF PlayerRenderer::eyeBox(int eye) const
 {
+  if (m_wideEye > 0)
+    return QRectF(eye * m_wideEye + (m_wideEye - m_windowSize.width()) / 2, 0.0,
+                  m_windowSize.width(), m_windowSize.height());
+
   const QSizeF window(m_windowSize);
   const QRectF left = StereoFormat::eyeBox(window, m_eyePlane, m_eyeStretched);
   if (eye == 0)
@@ -471,8 +475,9 @@ QRectF PlayerRenderer::eyeVideo(int eye) const
   if (!(m_eyeAspect > 0.0) || !(box.width() > 0.0) || !(box.height() > 0.0))
     return area;
 
-  const double shape = m_eyeAspect * (box.width() / box.height()) * double(h) / double(w) /
-                       StereoFormat::pixelShape(QSizeF(m_windowSize), m_eyePlane, m_eyeStretched);
+  const double pixel =
+    m_wideEye > 0 ? 1.0 : StereoFormat::pixelShape(QSizeF(m_windowSize), m_eyePlane, m_eyeStretched);
+  const double shape = m_eyeAspect * (box.width() / box.height()) * double(h) / double(w) / pixel;
   double wide = area.width();
   double tall = wide / shape;
   if (tall > area.height())
@@ -629,13 +634,13 @@ void PlayerRenderer::dumpFrames(QOpenGLExtraFunctions* gl)
   const QString stamp = QDateTime::currentDateTime().toString("HHmmss-zzz");
   const QString dir = Paths::logDir();
 
-  QOpenGLFramebufferObject screen(m_windowSize);
+  QOpenGLFramebufferObject screen(m_drawSize);
   if (screen.isValid())
   {
     gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, screen.handle());
-    gl->glBlitFramebuffer(0, 0, m_windowSize.width(), m_windowSize.height(), 0, 0,
-                          m_windowSize.width(), m_windowSize.height(), GL_COLOR_BUFFER_BIT,
+    gl->glBlitFramebuffer(0, 0, m_drawSize.width(), m_drawSize.height(), 0, 0,
+                          m_drawSize.width(), m_drawSize.height(), GL_COLOR_BUFFER_BIT,
                           GL_NEAREST);
     gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
     screen.toImage().save(dir + QDir::separator() + "stereo-" + stamp + "-screen.png");
@@ -732,8 +737,10 @@ void PlayerRenderer::drawRuler(QOpenGLExtraFunctions* gl)
     { 0.0f, 1.0f, 1.0f }, { 1.0f, 0.0f, 1.0f }
   };
 
+  const int fw = qMax(w, m_drawSize.width());
+
   gl->glDisable(GL_BLEND);
-  gl->glViewport(0, 0, w, h);
+  gl->glViewport(0, 0, fw, h);
   m_arrowProgram->bind();
   gl->glBindVertexArray(m_arrowVao);
 
@@ -782,7 +789,7 @@ void PlayerRenderer::drawRuler(QOpenGLExtraFunctions* gl)
           const int corn = piece[pass][point];
           const QString name = QStringLiteral("u_p%1").arg(point);
           m_arrowProgram->setUniformValue(qPrintable(name),
-                                          QVector2D(corner[corn][0] * 2.0f / float(w) - 1.0f,
+                                          QVector2D(corner[corn][0] * 2.0f / float(fw) - 1.0f,
                                                     corner[corn][1] * 2.0f / float(h) - 1.0f));
         }
 
@@ -808,14 +815,14 @@ void PlayerRenderer::dumpRuler(QOpenGLExtraFunctions* gl)
 
   m_rulerShots = phase;
 
-  QOpenGLFramebufferObject screen(m_windowSize);
+  QOpenGLFramebufferObject screen(m_drawSize);
   if (!screen.isValid())
     return;
 
   gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
   gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, screen.handle());
-  gl->glBlitFramebuffer(0, 0, m_windowSize.width(), m_windowSize.height(), 0, 0,
-                        m_windowSize.width(), m_windowSize.height(), GL_COLOR_BUFFER_BIT,
+  gl->glBlitFramebuffer(0, 0, m_drawSize.width(), m_drawSize.height(), 0, 0,
+                        m_drawSize.width(), m_drawSize.height(), GL_COLOR_BUFFER_BIT,
                         GL_NEAREST);
   gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -825,7 +832,7 @@ void PlayerRenderer::dumpRuler(QOpenGLExtraFunctions* gl)
   screen.toImage().save(Paths::logDir() + QDir::separator() + name);
 
   QLOG_INFO() << "Stereoscopic: wrote the measuring bars as" << name << "from a"
-              << m_windowSize.width() << "by" << m_windowSize.height() << "window";
+              << m_drawSize.width() << "by" << m_drawSize.height() << "window";
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -849,8 +856,10 @@ void PlayerRenderer::drawCursor(QOpenGLExtraFunctions* gl)
 
   static const float shape[3][2] = { { 0.0f, 0.0f }, { 0.0f, 1.0f }, { 0.72f, 0.72f } };
 
+  const int fw = qMax(w, m_drawSize.width());
+
   gl->glDisable(GL_BLEND);
-  gl->glViewport(0, 0, w, h);
+  gl->glViewport(0, 0, fw, h);
   m_arrowProgram->bind();
   gl->glBindVertexArray(m_arrowVao);
 
@@ -876,7 +885,7 @@ void PlayerRenderer::drawCursor(QOpenGLExtraFunctions* gl)
         const float py = tipY - shape[point][1] * tall * grow;
         const QString name = QStringLiteral("u_p%1").arg(point);
         m_arrowProgram->setUniformValue(qPrintable(name),
-                                        QVector2D(px * 2.0f / float(w) - 1.0f,
+                                        QVector2D(px * 2.0f / float(fw) - 1.0f,
                                                   py * 2.0f / float(h) - 1.0f));
       }
 
@@ -891,7 +900,7 @@ void PlayerRenderer::drawCursor(QOpenGLExtraFunctions* gl)
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void PlayerRenderer::composeWindow()
 {
-  if (!m_stereoWanted)
+  if (!m_stereoWanted && m_wideEye <= 0)
     return;
 
   const int w = m_windowSize.width();
@@ -924,7 +933,7 @@ void PlayerRenderer::composeWindow()
 
   reportShot(gl);
 
-  const bool showing = m_playbackActive && m_videoFbo && m_videoFbo->isValid();
+  const bool showing = m_stereoWanted && m_playbackActive && m_videoFbo && m_videoFbo->isValid();
   const bool keyed = showing && prepareKey();
 
   gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
@@ -941,7 +950,7 @@ void PlayerRenderer::composeWindow()
     for (int eye = 0; eye < 2; ++eye)
       drawShot(gl, glRect(eyeBox(eye)));
     gl->glDisable(GL_BLEND);
-    gl->glViewport(0, 0, w, h);
+    gl->glViewport(0, 0, qMax(w, m_drawSize.width()), h);
     drawRuler(gl);
     drawCursor(gl);
     dumpRuler(gl);
@@ -1168,7 +1177,19 @@ void PlayerRenderer::synchronize(QQuickFramebufferObject* item)
   if (win)
   {
     const qreal dpr = win->effectiveDevicePixelRatio();
-    m_windowSize = QSize(int(qRound(win->width() * dpr)), int(qRound(win->height() * dpr)));
+    m_drawSize = QSize(int(qRound(win->width() * dpr)), int(qRound(win->height() * dpr)));
+    m_windowSize = m_drawSize;
+    m_wideEye = 0;
+    if (XrPresenter::exists())
+    {
+      const int eye = XrPresenter::Get().wideEye();
+      const QSize held = XrPresenter::Get().wideInterface();
+      if (eye > 0 && held.isValid() && m_drawSize == QSize(2 * eye, held.height()))
+      {
+        m_wideEye = eye;
+        m_windowSize = held;
+      }
+    }
 
     m_cursorAt = player->m_cursorAt.isNull()
                    ? QPointF()
@@ -1180,7 +1201,7 @@ void PlayerRenderer::synchronize(QQuickFramebufferObject* item)
                               int(qRound(player->height() * dpr)));
 
     if (XrPresenter::exists())
-      XrPresenter::Get().setWindowPixels(m_windowSize);
+      XrPresenter::Get().setWindowPixels(m_drawSize);
   }
 
   syncStereo();
@@ -1439,8 +1460,9 @@ void PlayerQuickItem::reportPointerReach(const char* when)
 void PlayerQuickItem::reportPointerPress()
 {
   const QQuickWindow* win = window();
-  const float wide = win ? float(win->width()) : 0.0f;
-  const float tall = win ? float(win->height()) : 0.0f;
+  const QSize held = XrPresenter::exists() ? XrPresenter::Get().wideInterface() : QSize();
+  const float wide = held.isValid() ? float(held.width()) : win ? float(win->width()) : 0.0f;
+  const float tall = held.isValid() ? float(held.height()) : win ? float(win->height()) : 0.0f;
 
   QLOG_INFO() << "Stereoscopic: the pointer was pressed at x" << float(m_cursorAt.x()) << "y"
               << float(m_cursorAt.y()) << "of" << wide << "by" << tall << ", raw x"
@@ -1454,8 +1476,9 @@ void PlayerQuickItem::notePointerReach()
   const float x = float(m_cursorAt.x());
   const float y = float(m_cursorAt.y());
   const QQuickWindow* win = window();
-  const float wide = win ? float(win->width()) : 0.0f;
-  const float tall = win ? float(win->height()) : 0.0f;
+  const QSize held = XrPresenter::exists() ? XrPresenter::Get().wideInterface() : QSize();
+  const float wide = held.isValid() ? float(held.width()) : win ? float(win->width()) : 0.0f;
+  const float tall = held.isValid() ? float(held.height()) : win ? float(win->height()) : 0.0f;
 
   if (m_cursorSeenLow < 0.0f || x < m_cursorSeenLow)
     m_cursorSeenLow = x;
@@ -1536,6 +1559,20 @@ QPointF PlayerQuickItem::spreadPointer(const QPointF& at, bool follow) const
   const QSize panel = known ? XrPresenter::Get().panelPointer() : QSize();
   const bool hasPanel = panel.width() > 0 && panel.height() > 0;
   const float spread = known ? XrPresenter::Get().panelPointerWide() : 1.0f;
+
+  const int eyeWide = known && XrPresenter::Get().panelWide() ? XrPresenter::Get().wideEye() : 0;
+  const QSize held = eyeWide > 0 ? XrPresenter::Get().wideInterface() : QSize();
+  if (held.isValid())
+  {
+    if (m_cursorOffWindow && hasPanel)
+    {
+      x = x * wide / float(panel.width());
+      y = y * tall / float(panel.height());
+    }
+    x = x / 2.0f - float(eyeWide - held.width()) / 2.0f;
+    return QPointF(qreal(qBound(0.0f, x, float(held.width()) - 1.0f)),
+                   qreal(qBound(0.0f, y, float(held.height()) - 1.0f)));
+  }
   const bool stretched = known && XrPresenter::Get().panelStretched();
 
   if (spread > 1.0f)
@@ -1729,7 +1766,7 @@ bool PlayerQuickItem::eventFilter(QObject* watched, QEvent* event)
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void PlayerQuickItem::onAfterRendering()
 {
-  if (!m_renderer || !m_stereoLive)
+  if (!m_renderer || (!m_stereoLive && !m_renderer->wideLayout()))
     return;
 
   QQuickWindow* win = window();

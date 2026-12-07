@@ -418,6 +418,11 @@
         "value": "stereoscopic_swap",
         "default": false,
         "hidden": true
+      },
+      {
+        "value": "stereoscopic_wide",
+        "default": true,
+        "hidden": true
       }
     ]
   },

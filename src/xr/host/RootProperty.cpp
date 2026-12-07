@@ -24,7 +24,9 @@ namespace
     return 0;
   }
 
-  RootProperty::Reading reach(const char* name, Step step, uint32_t value)
+  const long kMostItems = 16;
+
+  RootProperty::Reading reach(const char* name, Step step, const std::vector<uint32_t>& values)
   {
     RootProperty::Reading reading;
 
@@ -43,9 +45,10 @@ namespace
 
     if (step == Put)
     {
-      unsigned long item = value;
+      std::vector<unsigned long> items(values.begin(), values.end());
       XChangeProperty(display, root, atom, XA_CARDINAL, 32, PropModeReplace,
-                      reinterpret_cast<unsigned char*>(&item), 1);
+                      reinterpret_cast<unsigned char*>(items.data()),
+                      static_cast<int>(items.size()));
     }
     else if (step == Take)
       XDeleteProperty(display, root, atom);
@@ -58,14 +61,17 @@ namespace
     unsigned long left = 0;
     unsigned char* data = nullptr;
 
-    const int got = XGetWindowProperty(display, root, atom, 0L, 1L, False, XA_CARDINAL, &actual,
-                                       &format, &count, &left, &data);
+    const int got = XGetWindowProperty(display, root, atom, 0L, kMostItems, False, XA_CARDINAL,
+                                       &actual, &format, &count, &left, &data);
     if (got == 0 && data)
     {
       if (count >= 1 && format == 32)
       {
+        const unsigned long* items = reinterpret_cast<unsigned long*>(data);
         reading.present = true;
-        reading.value = static_cast<uint32_t>(*reinterpret_cast<unsigned long*>(data));
+        reading.value = static_cast<uint32_t>(items[0]);
+        for (unsigned long item = 0; item < count; ++item)
+          reading.values.push_back(static_cast<uint32_t>(items[item]));
       }
       XFree(data);
     }
@@ -91,17 +97,54 @@ namespace RootProperty
 {
   Reading read(const char* name)
   {
-    return reach(name, Look, 0);
+    return reach(name, Look, {});
   }
 
   Reading write(const char* name, uint32_t value)
   {
-    return reach(name, Put, value);
+    return reach(name, Put, {value});
+  }
+
+  Reading writeAll(const char* name, const std::vector<uint32_t>& values)
+  {
+    return reach(name, Put, values);
   }
 
   Reading remove(const char* name)
   {
-    return reach(name, Take, 0);
+    return reach(name, Take, {});
+  }
+
+  Size rootSize()
+  {
+    Size size;
+
+    Display* display = XOpenDisplay(nullptr);
+    if (!display)
+    {
+      size.trouble = "the X display would not open";
+      return size;
+    }
+
+    Window root = 0;
+    int x = 0;
+    int y = 0;
+    unsigned int wide = 0;
+    unsigned int tall = 0;
+    unsigned int border = 0;
+    unsigned int depth = 0;
+    if (XGetGeometry(display, DefaultRootWindow(display), &root, &x, &y, &wide, &tall, &border,
+                     &depth))
+    {
+      size.reached = true;
+      size.wide = wide;
+      size.tall = tall;
+    }
+    else
+      size.trouble = "the root window has no geometry";
+
+    XCloseDisplay(display);
+    return size;
   }
 }
 
@@ -119,6 +162,18 @@ namespace RootProperty
   Reading write(const char*, uint32_t)
   {
     return read(nullptr);
+  }
+
+  Reading writeAll(const char*, const std::vector<uint32_t>&)
+  {
+    return read(nullptr);
+  }
+
+  Size rootSize()
+  {
+    Size size;
+    size.trouble = "this build has no X11";
+    return size;
   }
 
   Reading remove(const char*)

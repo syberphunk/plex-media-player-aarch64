@@ -130,6 +130,8 @@ private:
   void armSignInProbe();
   void checkSignInProbe();
   void considerSignIn(const QString& reason);
+  void followWide();
+  void holdContent();
 
   bool m_debugLayer;
   QTimer* m_infoTimer;
@@ -142,6 +144,8 @@ private:
   bool m_webDesktopMode;
   bool m_closing;
   int m_framesPresented = 0;
+  QSize m_heldContent;
+  QTimer* m_wideWatch = nullptr;
 
   QString m_currentScreenName;
 

@@ -38,6 +38,14 @@ namespace
   const char kFilterOurs[] = "PLEXMEDIAPLAYER_SCALING_FILTER";
   const uint32_t kScaleStretch = 4;
   const uint32_t kFilterLinear = 0;
+  const char kWideName[] = "GAMESCOPE_XWAYLAND_MODE_CONTROL";
+  const char kWideOurs[] = "PLEXMEDIAPLAYER_XWAYLAND_MODE_CONTROL";
+  const char kServerName[] = "GAMESCOPE_XWAYLAND_SERVER_ID";
+  const uint32_t kWidestRoot = 8192;
+  const int kWideWaitMs = 1500;
+  const int kWideBareMs = 1500;
+  const int kWideBackMs = 600;
+  const int kWideBackStepMs = 20;
   bool differs(float left, float right)
   {
     return !(left > right - 0.001f && left < right + 0.001f);
@@ -233,6 +241,14 @@ namespace
       Fitted = 2
     };
 
+    enum Wide
+    {
+      WideOff = 0,
+      WideAsked = 1,
+      WideOn = 2,
+      WideGiven = 3
+    };
+
     bool startRuntime();
     void teardown();
 
@@ -291,6 +307,13 @@ namespace
     void probeCursor();
     void dropStereo();
     void hold();
+    bool wideHeld() const { return m_wide == WideAsked || m_wide == WideOn; }
+    bool wideReady() const;
+    bool askWide();
+    void tendWide();
+    void giveUpWide(const char* why, bool restore);
+    void restoreWide();
+    void clearWide();
 
     int m_socket = -1;
     OpenVr::Api m_ovr;
@@ -367,6 +390,15 @@ namespace
     Lever m_filter{kFilterName, kFilterOurs, kFilterLinear,
                    "scale the window with plain linear sampling"};
     Stretch m_stretch = Unproved;
+    Wide m_wide = WideOff;
+    bool m_wideAllowed = false;
+    bool m_wideWritten = false;
+    uint32_t m_wideServer = 0;
+    uint32_t m_wideEye = 0;
+    uint32_t m_uiWide = 0;
+    uint32_t m_uiTall = 0;
+    int64_t m_wideAt = 0;
+    int64_t m_wideBareSince = 0;
     float m_baseWide = 0.0f;
     float m_baseTall = 0.0f;
     bool m_filterSaid = false;
@@ -689,6 +721,43 @@ namespace
     if (m_panel != k_ulOverlayHandleInvalid || findByKey())
     {
       watchLayers(true);
+
+      if (askWide() || wideHeld())
+      {
+        tendWide();
+        if (wideHeld())
+        {
+          m_lookAt = now - kLookGapMs + kLayerGapMs;
+          if (!wideReady() || !m_backed || scalingPending())
+            return;
+
+          m_stereo = true;
+          carry(m_backedLayer);
+          if (m_carrierLayer != 0)
+          {
+            fitPanel();
+            m_stage = Holding;
+            m_checkAt = nowMs();
+            send(XrProtocol::Stereo, nullptr);
+            m_told = true;
+            note("pmp-xr-host: layer %d holds the %u by %u window side by side, flags 0x%x",
+                 m_carrierLayer, m_windowWide, m_windowTall, m_panelFlags);
+            m_settledAt = m_checkAt;
+            m_settled = false;
+            return;
+          }
+
+          m_stereo = false;
+          m_carryFailed = false;
+          giveUpWide("the layer holding the wide window would not take the side by side flag",
+                     true);
+          return;
+        }
+
+        m_lookAt = now - kLookGapMs + kLayerGapMs;
+        return;
+      }
+
       if (scalingPending() ||
           (m_backed && m_composeOurs && m_composeAsks < 2 && nowMs() < m_composeUntil))
       {
@@ -2038,10 +2107,15 @@ namespace
              m_windowWide, m_windowTall, m_panelMouseWide, m_panelMouseTall);
     }
 
-    if (backed && !m_composeAsked && !settling)
+    if (backed && !m_composeAsked && !settling && !wideHeld())
       askComposite();
 
-    if (m_stereo && !m_carryFailed)
+    if (m_stereo && !m_carryFailed && wideHeld())
+    {
+      if (backed && m_carrierLayer != lowest)
+        carry(lowest);
+    }
+    else if (m_stereo && !m_carryFailed)
     {
       const bool waiting = settling || (m_composeOurs && now < m_composeUntil);
 
@@ -2400,6 +2474,222 @@ namespace
     measurePanel("after going flat");
   }
 
+  bool Presenter::wideReady() const
+  {
+    return m_wide == WideOn && m_windowWide == 2 * m_wideEye && m_windowTall == m_uiTall;
+  }
+
+  bool Presenter::askWide()
+  {
+    if (!m_wideAllowed || m_wide != WideOff)
+      return false;
+
+    m_wide = WideGiven;
+
+    if (!(m_panelMouseWide > 0.0f) || !(m_panelMouseTall > 0.0f))
+    {
+      note("pmp-xr-host: the plane has no size yet, so the window keeps its width");
+      return false;
+    }
+
+    const RootProperty::Reading server = RootProperty::read(kServerName);
+    if (!server.reached || !server.present)
+    {
+      note("pmp-xr-host: %s cannot be read, %s, so the window keeps its width", kServerName,
+           server.reached ? "it is absent" : server.trouble.c_str());
+      return false;
+    }
+
+    const RootProperty::Size root = RootProperty::rootSize();
+    if (!root.reached)
+    {
+      note("pmp-xr-host: the root window size cannot be read, %s, so the window keeps its width",
+           root.trouble.c_str());
+      return false;
+    }
+
+    if (root.wide != m_windowWide || root.tall != m_windowTall)
+    {
+      note("pmp-xr-host: the root is %u by %u but the window is %u by %u, so the window keeps "
+           "its width",
+           root.wide, root.tall, m_windowWide, m_windowTall);
+      return false;
+    }
+
+    const float shape = m_panelMouseWide / m_panelMouseTall;
+    uint32_t eye = static_cast<uint32_t>(std::lround(static_cast<float>(root.tall) * shape));
+    if (eye + 1 >= root.wide && eye <= root.wide + 1)
+      eye = root.wide;
+    if (eye < root.wide || 2 * eye > kWidestRoot)
+    {
+      note("pmp-xr-host: an eye box of %u by %u does not fit a root of at most %u, so the window "
+           "keeps its width",
+           eye, root.tall, kWidestRoot);
+      return false;
+    }
+
+    m_wideServer = server.value;
+    m_wideEye = eye;
+    m_uiWide = root.wide;
+    m_uiTall = root.tall;
+
+    send(XrProtocol::Widen, nullptr);
+
+    const RootProperty::Reading marked =
+      RootProperty::writeAll(kWideOurs, {m_wideServer, m_uiWide, m_uiTall, 2 * m_wideEye});
+    if (!marked.reached)
+    {
+      note("pmp-xr-host: %s would not be set, %s, so the window keeps its width", kWideOurs,
+           marked.trouble.c_str());
+      send(XrProtocol::Narrow, nullptr);
+      return false;
+    }
+
+    const std::vector<uint32_t> mode = {m_wideServer, 2 * m_wideEye, m_uiTall, 1};
+    const RootProperty::Reading now = RootProperty::writeAll(kWideName, mode);
+    m_wideWritten = true;
+    if (!now.reached)
+    {
+      note("pmp-xr-host: %s would not be set, %s", kWideName, now.trouble.c_str());
+      restoreWide();
+      send(XrProtocol::Narrow, nullptr);
+      return false;
+    }
+
+    m_wide = WideAsked;
+    m_wideAt = nowMs();
+    m_wideBareSince = 0;
+    note("pmp-xr-host: %s on server %u was written as %u by %u, so each eye gets a %u by %u box "
+         "holding the %u by %u interface",
+         kWideName, m_wideServer, 2 * m_wideEye, m_uiTall, m_wideEye, m_uiTall, m_uiWide,
+         m_uiTall);
+    return true;
+  }
+
+  void Presenter::tendWide()
+  {
+    if (!wideHeld())
+      return;
+
+    const int64_t now = nowMs();
+    const RootProperty::Size root = RootProperty::rootSize();
+    const bool wide = root.reached && root.wide == 2 * m_wideEye && root.tall == m_uiTall;
+
+    if (m_wide == WideAsked)
+    {
+      if (wide)
+      {
+        m_wide = WideOn;
+        m_wideAt = now;
+        note("pmp-xr-host: the root became %u by %u %d ms after %s was written", root.wide,
+             root.tall, static_cast<int>(now - m_wideAt), kWideName);
+        return;
+      }
+
+      if (now - m_wideAt < kWideWaitMs)
+        return;
+
+      char why[160];
+      std::snprintf(why, sizeof(why), "the root still reads %u by %u %d ms after %s was written",
+                    root.wide, root.tall, kWideWaitMs, kWideName);
+      giveUpWide(why, true);
+      return;
+    }
+
+    if (!wide)
+    {
+      char why[160];
+      std::snprintf(why, sizeof(why), "the root changed to %u by %u while the window was wide",
+                    root.wide, root.tall);
+      m_wideWritten = false;
+      giveUpWide(why, false);
+      clearWide();
+      return;
+    }
+
+    if (!wideReady() && now - m_wideAt >= kWideWaitMs)
+    {
+      char why[160];
+      std::snprintf(why, sizeof(why), "the window is still %u by %u %d ms after the root became "
+                    "%u by %u",
+                    m_windowWide, m_windowTall, kWideWaitMs, root.wide, root.tall);
+      giveUpWide(why, true);
+      return;
+    }
+
+    if (!wideReady() || m_panelHidden || m_backed)
+    {
+      m_wideBareSince = 0;
+      return;
+    }
+
+    if (m_wideBareSince == 0)
+    {
+      m_wideBareSince = now;
+      return;
+    }
+
+    if (now - m_wideBareSince < kWideBareMs)
+      return;
+
+    char why[160];
+    std::snprintf(why, sizeof(why), "the compositor has drawn the %u by %u window onto the panel "
+                  "itself for %d ms",
+                  m_windowWide, m_windowTall, kWideBareMs);
+    giveUpWide(why, true);
+  }
+
+  void Presenter::giveUpWide(const char* why, bool restore)
+  {
+    note("pmp-xr-host: %s, so the window goes back to its own width and the panel carries the "
+         "picture",
+         why);
+    if (restore)
+      restoreWide();
+    m_wide = WideGiven;
+    m_wideBareSince = 0;
+    send(XrProtocol::Narrow, nullptr);
+  }
+
+  void Presenter::restoreWide()
+  {
+    if (!m_wideWritten)
+      return;
+    m_wideWritten = false;
+
+    const std::vector<uint32_t> mode = {m_wideServer, m_uiWide, m_uiTall, 0};
+    const RootProperty::Reading now = RootProperty::writeAll(kWideName, mode);
+    if (!now.reached)
+      note("pmp-xr-host: %s could not be put back, %s", kWideName, now.trouble.c_str());
+
+    const int64_t from = nowMs();
+    RootProperty::Size root;
+    while (true)
+    {
+      root = RootProperty::rootSize();
+      if (root.reached && root.wide == m_uiWide && root.tall == m_uiTall)
+        break;
+      if (nowMs() - from >= kWideBackMs)
+        break;
+      poll(nullptr, 0, kWideBackStepMs);
+    }
+
+    clearWide();
+
+    if (root.reached && root.wide == m_uiWide && root.tall == m_uiTall)
+      note("pmp-xr-host: the root is %u by %u again %d ms after %s was put back", root.wide,
+           root.tall, static_cast<int>(nowMs() - from), kWideName);
+    else
+      note("pmp-xr-host: the root still reads %u by %u %d ms after %s was put back to %u by %u",
+           root.wide, root.tall, kWideBackMs, kWideName, m_uiWide, m_uiTall);
+  }
+
+  void Presenter::clearWide()
+  {
+    RootProperty::remove(kWideName);
+    RootProperty::remove(kWideOurs);
+  }
+
   void Presenter::hold()
   {
     const int64_t now = nowMs();
@@ -2409,6 +2699,7 @@ namespace
 
     keepLever(m_scale);
     keepLever(m_filter);
+    tendWide();
 
     if (!m_settled && m_settledAt != 0 && now - m_settledAt > kSettleMs)
     {
@@ -2481,6 +2772,8 @@ namespace
            m_carrierLayer, errorName(layerRead));
       m_layers[m_carrierLayer] = k_ulOverlayHandleInvalid;
       m_carrierLayer = 0;
+      if (wideHeld())
+        giveUpWide("the layer holding the wide window went away", true);
     }
     else if (enabled)
     {
@@ -2566,6 +2859,14 @@ namespace
            "side by side on %s and the window on %s",
            pointer, where, m_backed ? "a layer" : "the panel");
     }
+    message.wide = m_wide == WideOn && m_carrierLayer != 0 ? 1 : 0;
+    if (type == XrProtocol::Widen || wideHeld())
+    {
+      message.eyeWide = m_wideEye;
+      message.uiWide = m_uiWide;
+      message.uiTall = m_uiTall;
+    }
+
     if (reason && *reason)
       std::snprintf(message.reason, sizeof(message.reason), "%s", reason);
 
@@ -2600,6 +2901,12 @@ namespace
       {
         note("pmp-xr-host: a message of %zd bytes was not understood", got);
         continue;
+      }
+
+      if ((message.wideAllowed != 0) != m_wideAllowed)
+      {
+        m_wideAllowed = message.wideAllowed != 0;
+        note("pmp-xr-host: the app %s the window to be widened", m_wideAllowed ? "allows" : "does not allow");
       }
 
       if (message.packing != m_packing)
@@ -2651,6 +2958,7 @@ namespace
 
         case XrProtocol::Stop:
           note("pmp-xr-host: the app asked to stop");
+          restoreWide();
           dropStereo();
           return false;
 
@@ -2698,6 +3006,22 @@ namespace
     clearLever(m_scale);
     clearLever(m_filter);
 
+    const RootProperty::Reading wideLeft = RootProperty::read(kWideOurs);
+    if (wideLeft.reached && wideLeft.present && wideLeft.values.size() == 4)
+    {
+      const RootProperty::Size root = RootProperty::rootSize();
+      const bool stillWide =
+        root.reached && root.wide == wideLeft.values[3] && root.tall == wideLeft.values[2];
+      if (stillWide)
+        RootProperty::writeAll(kWideName, {wideLeft.values[0], wideLeft.values[1],
+                                           wideLeft.values[2], 0});
+      clearWide();
+      note("pmp-xr-host: an earlier run left the root widened, and it was %s",
+           stillWide ? "put back" : "already back, so only the marker was taken away");
+    }
+    else if (wideLeft.reached && wideLeft.present)
+      clearWide();
+
     return startRuntime();
   }
 
@@ -2744,6 +3068,7 @@ namespace
 
   void Presenter::teardown()
   {
+    restoreWide();
     dropStereo();
     dropComposite();
     dropLever(m_scale);

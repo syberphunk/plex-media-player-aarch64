@@ -31,6 +31,7 @@ public:
 
   void reportSwap();
   void composeWindow();
+  bool wideLayout() const { return m_wideEye > 0; }
 
 protected:
   void render() override;
@@ -71,6 +72,8 @@ private:
   bool m_stereoControls;
   QSize m_packedSize;
   QSize m_windowSize;
+  QSize m_drawSize;
+  int m_wideEye = 0;
   QRect m_windowVideoRect;
   QSizeF m_eyePlane;
   double m_eyeAspect;

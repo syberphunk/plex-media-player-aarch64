@@ -143,8 +143,8 @@ KonvergoWindow
     property string currentHoveredUrl: ""
     onLinkHovered: (hoveredUrl) => { web.currentHoveredUrl = hoveredUrl }
     onUrlChanged: mainWindow.webClientNavigated(web.url)
-    width: mainWindow.width
-    height: mainWindow.height
+    width: parent.width
+    height: parent.height
 
     Component.onCompleted:
     {

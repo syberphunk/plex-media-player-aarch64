@@ -149,6 +149,17 @@ KonvergoWindow::KonvergoWindow(QWindow* parent) :
 
   updateScreens();
 
+  m_wideWatch = new QTimer(this);
+  m_wideWatch->setSingleShot(true);
+  m_wideWatch->setInterval(3000);
+  connect(m_wideWatch, &QTimer::timeout, this, [this]()
+  {
+    if (m_heldContent.isValid() && size() != m_heldContent)
+      QLOG_WARN() << "Stereoscopic: the window is still" << size() << "after leaving the wide layout,"
+                  << "the interface stays at" << m_heldContent;
+  });
+  connect(&XrPresenter::Get(), &XrPresenter::wideChanged, this, &KonvergoWindow::followWide);
+
   connect(qApp, &QGuiApplication::screenAdded, this, &KonvergoWindow::onScreenAdded);
   connect(qApp, &QGuiApplication::screenRemoved, this, &KonvergoWindow::onScreenRemoved);
 
@@ -192,6 +203,9 @@ bool KonvergoWindow::fitsInScreens(const QRect& rc)
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void KonvergoWindow::saveGeometry()
 {
+  if (m_heldContent.isValid() || XrPresenter::Get().wideBusy())
+    return;
+
   QLOG_DEBUG() << "Window state when saving geometry:" << visibility();
 
   QRect rc = geometry();
@@ -627,6 +641,55 @@ void KonvergoWindow::resizeEvent(QResizeEvent* event)
   #endif
 
   QQuickWindow::resizeEvent(event);
+
+  if (!m_heldContent.isValid())
+    return;
+
+  if (XrPresenter::Get().wideLeaving() && event->size() == m_heldContent)
+    XrPresenter::Get().endWide();
+  else
+    holdContent();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void KonvergoWindow::holdContent()
+{
+  if (m_heldContent.isValid() && contentItem() && contentItem()->size() != QSizeF(m_heldContent))
+    contentItem()->setSize(m_heldContent);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void KonvergoWindow::followWide()
+{
+  XrPresenter& presenter = XrPresenter::Get();
+  const QSize held = presenter.wideInterface();
+
+  if (!held.isValid())
+  {
+    m_wideWatch->stop();
+    if (!m_heldContent.isValid())
+      return;
+    m_heldContent = QSize();
+    if (contentItem())
+      contentItem()->setSize(size());
+    QLOG_INFO() << "Stereoscopic: the interface follows the window at" << size();
+    return;
+  }
+
+  if (!m_heldContent.isValid())
+  {
+    m_heldContent = held;
+    QLOG_INFO() << "Stereoscopic: the interface stays at" << held << "while the window is" << size();
+  }
+  holdContent();
+
+  if (presenter.wideLeaving())
+  {
+    if (size() == m_heldContent)
+      presenter.endWide();
+    else
+      m_wideWatch->start();
+  }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

@@ -1,6 +1,7 @@
 #ifndef XRPRESENTER_H
 #define XRPRESENTER_H
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QSize>
 #include <QString>
@@ -55,6 +56,13 @@ public:
 
   Q_INVOKABLE void reportProbe(int packing);
 
+  QSize wideInterface() const;
+  int wideEye() const { return m_wideEye.load(); }
+  bool wideLeaving() const { return m_wideLeaving.load(); }
+  bool panelWide() const { return m_panelWide.load(); }
+  bool wideBusy() const;
+  void endWide();
+
   void setEyeShift(double shift);
   double eyeShift() const { return double(m_eyeShift.load()) / 10000.0; }
 
@@ -63,6 +71,8 @@ public:
   Q_SIGNAL void probed();
 
   Q_SIGNAL void panelChanged();
+
+  Q_SIGNAL void wideChanged();
 
 private Q_SLOTS:
   void shutdown();
@@ -77,6 +87,7 @@ private:
   void onFinished();
   void tell(uint32_t type);
   void note(const QString& reason, bool permanent);
+  void leaveWide(const char* why);
 
   std::atomic<bool> m_wanted{false};
   std::atomic<bool> m_panelStereo{false};
@@ -89,6 +100,14 @@ private:
   std::atomic<int> m_probeHeight{0};
 
   std::atomic<int> m_eyeShift{0};
+
+  std::atomic<int> m_wideEye{0};
+  std::atomic<int> m_wideUiWide{0};
+  std::atomic<int> m_wideUiTall{0};
+  std::atomic<bool> m_wideLeaving{false};
+  std::atomic<bool> m_panelWide{false};
+  bool m_wideAllowed = true;
+  QElapsedTimer m_wideEnded;
 
   std::atomic<int> m_windowWide{0};
   std::atomic<int> m_windowTall{0};
