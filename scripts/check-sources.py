@@ -34,7 +34,7 @@ PLEX_TARBALL = ("https://downloads.plex.tv/plex-desktop/%s/linux_tarball/"
                 "Plex-%s-linux-x86_64.tar.bz2")
 
 BASE_APP_REPO = "flathub/io.qt.qtwebengine.BaseApp"
-BASE_APP_COMMIT = "d4b6bbbea856433363c7f03cb12b0a47060c32bb"
+BASE_APP_COMMIT = "91573bac28e6cc36d32b1d558713bf751fbca0ef"
 
 WORKFLOWS = os.path.join(REPO, ".github", "workflows")
 
@@ -42,7 +42,7 @@ ACTIONS = {
     "actions/checkout": ("v7.0.1", "3d3c42e5aac5ba805825da76410c181273ba90b1"),
     "actions/upload-artifact": ("v7.0.2", "cf430e030ddbb5b0abf93d22962f4752f3646cd9"),
     "actions/attest-build-provenance": ("v4.2.2", "4d101475d8b20a2381f78447822ac1eab6504dd8"),
-    "actions/upload-pages-artifact": ("v5.0.0", "fc324d3547104276b827a68afc52ff2a11cc49c9"),
+    "actions/upload-pages-artifact": ("v5.0.1", "184611a949513b20f61dfa428290541c8711cfdf"),
     "actions/deploy-pages": ("v5.0.1", "368f82528645a54fb793d4d04e342629a3f51346"),
 }
 
