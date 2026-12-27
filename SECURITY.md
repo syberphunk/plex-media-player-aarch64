@@ -10,8 +10,8 @@ endorsed by or supported by Plex, Inc., and it carries no warranty, per sections
 
 Private vulnerability reporting is enabled. Use **Security → Report a
 vulnerability** on this repository to send a report that is not publicly
-visible. Issues, the wiki and projects are disabled, so that is the channel for
-this fork's own code and packaging.
+visible. Use it rather than an issue for anything about this fork's own code
+and packaging.
 
 A vulnerability in one of the components below belongs with that project, where
 a fix reaches everyone who uses it. It arrives in this build when the pin is
@@ -35,8 +35,8 @@ raised and the bundle rebuilt.
 A fix is applied by raising the pin in
 `packaging/flatpak/io.github.syberphunk.PlexMediaPlayer.yml`, or by patching
 this fork's own code, and then rebuilding. Every pinned version is listed in
-[README.md](README.md), and a release asset is built only from a tagged commit
-of this repository.
+[docs/building.md](docs/building.md), and a release asset is built only from a
+tagged commit of this repository.
 
 ## What GitHub checks
 
@@ -63,10 +63,10 @@ of this repository.
   `packaging/flatpak/io.github.syberphunk.PlexMediaPlayer.yml`.
 - `.github/workflows/release.yml` builds every release asset in GitHub Actions
   and signs it with a build provenance attestation before publishing it, tying
-  the bundle to the workflow and the commit that produced it:
+  the release asset to the workflow and the commit that produced it:
 
   ```
-  gh attestation verify plex-media-player-aarch64.flatpak \
+  gh attestation verify plex-media-player-aarch64-repo.tar.gz \
     --repo syberphunk/plex-media-player-aarch64
   ```
 

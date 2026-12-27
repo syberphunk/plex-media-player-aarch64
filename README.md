@@ -117,9 +117,9 @@ In Game Mode, do either of these:
 ## What works
 
 - **Video** in H.264, HEVC and VP9 is decoded by the Frame's hardware decoder.
-- **HDR and Dolby Vision** files play in SDR. They are 10-bit video, which the
-  Frame's hardware decoder cannot output, so the processor decodes them
-  instead.
+- **HDR and Dolby Vision** files play in SDR. On SteamOS 0.5.11 and later,
+  10-bit HDR video is decoded by the Frame's hardware decoder. Dolby Vision,
+  and 10-bit video on older SteamOS, is decoded by the processor.
 - **3D films** packed side by side or over and under can play with depth in
   the headset. Turn on **Play 3D files through the headset** in the
   **Stereoscopic 3D** section of **Plex Media Player settings**.
