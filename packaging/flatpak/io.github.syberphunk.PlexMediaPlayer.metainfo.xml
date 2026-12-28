@@ -51,6 +51,16 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.58.0-aarch64.56" date="2026-12-28">
+      <description>
+        <p>Added:</p>
+        <ul>
+          <li>AV1 video, including 10-bit, is decoded in hardware when the headset's video
+              decoder offers AV1, as it does from SteamOS 0.5.11. Otherwise AV1 is decoded
+              in software as before.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.58.0-aarch64.55" date="2026-12-27">
       <description>
         <p>Changed:</p>
