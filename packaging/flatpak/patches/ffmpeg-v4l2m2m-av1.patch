@@ -34,6 +34,86 @@ index 47eded2..cfdd170 100644
  extern const FFCodec ff_av1_amf_encoder;
  extern const FFCodec ff_av1_amf_decoder;
  extern const FFCodec ff_av1_mf_encoder;
+diff --git a/libavcodec/v4l2_buffers.c b/libavcodec/v4l2_buffers.c
+index 557fe1c..8060915 100644
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -528,6 +528,16 @@ int ff_v4l2_buffer_avpkt_to_buf(const AVPacket *pkt, V4L2Buffer *out)
+         s->vp9_last_ts = ts;
+     }
+ 
++    if (buf_to_m2mctx(out)->av1_pending) {
++        V4L2m2mContext *s = buf_to_m2mctx(out);
++        unsigned i = s->av1_head++ % FF_ARRAY_ELEMS(s->av1_ring);
++
++        s->av1_ring[i].ts = (int64_t)out->buf.timestamp.tv_sec * USEC_PER_SEC +
++                            out->buf.timestamp.tv_usec;
++        snprintf(s->av1_ring[i].desc, sizeof(s->av1_ring[i].desc), "%s", s->av1_pending);
++        s->av1_sent++;
++    }
++
+     if (pkt->flags & AV_PKT_FLAG_KEY)
+         out->flags = V4L2_BUF_FLAG_KEYFRAME;
+ 
+diff --git a/libavcodec/v4l2_context.c b/libavcodec/v4l2_context.c
+index 5c4a3e9..35486ef 100644
+--- a/libavcodec/v4l2_context.c
++++ b/libavcodec/v4l2_context.c
+@@ -330,12 +330,54 @@ static void v4l2_warn_pollerr(V4L2Context *ctx)
+         av_log(logger(ctx), AV_LOG_WARNING, "%s POLLERR (%u times)\n", ctx->name, n);
+ }
+ 
++static int v4l2_av1_drop(V4L2Context *ctx, V4L2Buffer *avbuf)
++{
++    V4L2m2mContext *s = ctx_to_m2mctx(ctx);
++    unsigned used = V4L2_TYPE_IS_MULTIPLANAR(avbuf->buf.type) ? avbuf->buf.m.planes[0].bytesused
++                                                              : avbuf->buf.bytesused;
++    int64_t ts = (int64_t)avbuf->buf.timestamp.tv_sec * 1000000 + avbuf->buf.timestamp.tv_usec;
++    const char *desc = "not among the last 64 packets sent";
++    int i;
++
++    for (i = 0; i < FF_ARRAY_ELEMS(s->av1_ring); i++) {
++        if (s->av1_ring[i].ts == ts && s->av1_ring[i].desc[0]) {
++            desc = s->av1_ring[i].desc;
++            break;
++        }
++    }
++
++    if (!(avbuf->buf.flags & V4L2_BUF_FLAG_ERROR)) {
++        if (s->av1_last_out && ts == s->av1_last_out && !s->av1_repeat++)
++            av_log(logger(ctx), AV_LOG_INFO, "av1: the decoder returned a second picture at %"PRId64" us (%s)\n",
++                   ts, desc);
++        s->av1_last_out = ts;
++        s->av1_shown++;
++        return 0;
++    }
++
++    if (used)
++        s->av1_err_data++;
++    else
++        s->av1_err_empty++;
++    if (s->av1_err_logged++ < 40 || !(s->av1_err_logged % 100))
++        av_log(logger(ctx), AV_LOG_INFO, "av1: dropping a picture flagged as an error at %"PRId64" us, %u bytes, "
++               "after %u good pictures; its packet: %s\n", ts, used, s->av1_shown, desc);
++
++    if (ctx->streamon && !ff_v4l2_buffer_enqueue(avbuf))
++        return 1;
++    avbuf->status = V4L2BUF_AVAILABLE;
++    return 1;
++}
++
+ static int v4l2_vp9_drop(V4L2Context *ctx, V4L2Buffer *avbuf)
+ {
+     V4L2m2mContext *s = ctx_to_m2mctx(ctx);
+     int64_t ts;
+     int i;
+ 
++    if (s->av1_track && !V4L2_TYPE_IS_OUTPUT(ctx->type))
++        return v4l2_av1_drop(ctx, avbuf);
++
+     if (!s->vp9_track || V4L2_TYPE_IS_OUTPUT(ctx->type))
+         return 0;
+ 
 diff --git a/libavcodec/v4l2_fmt.c b/libavcodec/v4l2_fmt.c
 index 37aa049..39466f4 100644
 --- a/libavcodec/v4l2_fmt.c
@@ -58,21 +138,39 @@ index 37aa049..39466f4 100644
      { AV_FMT(NONE),        AV_CODEC(HEVC),        V4L2_FMT(HEVC) },
  #endif
 diff --git a/libavcodec/v4l2_m2m.h b/libavcodec/v4l2_m2m.h
-index b975f86..de9b3cb 100644
+index b975f86..4b3bd77 100644
 --- a/libavcodec/v4l2_m2m.h
 +++ b/libavcodec/v4l2_m2m.h
-@@ -86,6 +86,9 @@ typedef struct V4L2m2mContext {
+@@ -86,9 +86,27 @@ typedef struct V4L2m2mContext {
      unsigned vp9_seek_pkts;
      int vp9_seek_dumped;
      int vp9_hold;
 +    int seek_track;
 +    const char *seek_name;
 +    int av1_header;
++    int av1_track;
++    const char *av1_pending;
++    struct {
++        int64_t ts;
++        char desc[64];
++    } av1_ring[64];
++    unsigned av1_head;
++    unsigned av1_sent;
++    unsigned av1_shown;
++    unsigned av1_repeat;
++    unsigned av1_err_empty;
++    unsigned av1_err_data;
++    unsigned av1_err_logged;
++    int64_t av1_last_out;
  } V4L2m2mContext;
  
  void ff_v4l2_m2m_vp9_report(V4L2m2mContext *s, const char *when);
++void ff_v4l2_m2m_av1_report(V4L2m2mContext *s, const char *when);
+ 
+ typedef struct V4L2m2mPriv {
+     AVClass *class;
 diff --git a/libavcodec/v4l2_m2m_dec.c b/libavcodec/v4l2_m2m_dec.c
-index de1963b..1bdddfa 100644
+index de1963b..0a11889 100644
 --- a/libavcodec/v4l2_m2m_dec.c
 +++ b/libavcodec/v4l2_m2m_dec.c
 @@ -50,8 +50,8 @@ static int v4l2_vp9_hold(V4L2m2mContext *s)
@@ -108,7 +206,7 @@ index de1963b..1bdddfa 100644
          s->vp9_seek_at = 0;
          return;
      }
-@@ -244,16 +244,87 @@ static void v4l2_vp9_seek_check(V4L2m2mContext *s, int got)
+@@ -244,16 +244,133 @@ static void v4l2_vp9_seek_check(V4L2m2mContext *s, int got)
      if (ioctl(s->fd, VIDIOC_G_FMT, &fmt))
          fmt.fmt.pix_mp.pixelformat = 0;
  
@@ -148,6 +246,52 @@ index de1963b..1bdddfa 100644
 +        pos += len;
 +    }
 +    return 0;
++}
++
++static void v4l2_av1_describe(const uint8_t *data, int size, char *out, int outsize)
++{
++    static const char *const kinds = "KINS";
++    int pos = 0, n;
++
++    n = snprintf(out, outsize, "%d bytes:", size);
++    while (pos < size && n < outsize) {
++        int type = (data[pos] >> 3) & 15, ext = (data[pos] >> 2) & 1, sized = (data[pos] >> 1) & 1;
++        int layer = ext && pos + 1 < size ? data[pos + 1] : -1;
++        uint64_t len = 0;
++        int i;
++
++        pos += 1 + ext;
++        if (sized) {
++            for (i = 0; i < 8 && pos < size; i++) {
++                len |= (uint64_t)(data[pos] & 127) << (7 * i);
++                if (!(data[pos++] & 128))
++                    break;
++            }
++        } else {
++            len = size - pos;
++        }
++        if (len > size - pos)
++            len = size - pos;
++
++        n += snprintf(out + n, outsize - n, " %d", type);
++        if (layer >= 0)
++            n += snprintf(out + n, outsize - n, "/t%ds%d", layer >> 5, (layer >> 3) & 3);
++        if ((type == 3 || type == 6) && len && n < outsize) {
++            int b = data[pos];
++            if (b & 128)
++                n += snprintf(out + n, outsize - n, "=existing%d", (b >> 4) & 7);
++            else
++                n += snprintf(out + n, outsize - n, "=%c%s", kinds[(b >> 5) & 3], (b & 16) ? "" : "-hidden");
++        }
++        pos += len;
++    }
++}
++
++void ff_v4l2_m2m_av1_report(V4L2m2mContext *s, const char *when)
++{
++    av_log(s->avctx, AV_LOG_INFO, "av1 %s: %u packets sent, %u pictures shown, %u empty and %u non-empty error "
++           "pictures dropped, %u repeated pictures\n",
++           when, s->av1_sent, s->av1_shown, s->av1_err_empty, s->av1_err_data, s->av1_repeat);
 +}
 +
 +static int v4l2_av1_header(AVCodecContext *avctx, AVPacket *pkt)
@@ -198,7 +342,7 @@ index de1963b..1bdddfa 100644
  static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
  {
      V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
-@@ -276,6 +347,13 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+@@ -276,9 +393,24 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
      if (s->draining)
          goto dequeue;
  
@@ -211,8 +355,20 @@ index de1963b..1bdddfa 100644
 +
      s->vp9_mark = s->vp9_track && s->buf_pkt.size ?
                    (v4l2_vp9_hidden(s->buf_pkt.data, s->buf_pkt.size) ? 2 : 1) : 0;
-     ret = ff_v4l2_context_enqueue_packet(output, &s->buf_pkt);
-@@ -297,8 +375,8 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+-    ret = ff_v4l2_context_enqueue_packet(output, &s->buf_pkt);
++    if (s->av1_track && s->buf_pkt.size) {
++        char desc[64];
++        v4l2_av1_describe(s->buf_pkt.data, s->buf_pkt.size, desc, sizeof(desc));
++        s->av1_pending = desc;
++        ret = ff_v4l2_context_enqueue_packet(output, &s->buf_pkt);
++        s->av1_pending = NULL;
++    } else {
++        ret = ff_v4l2_context_enqueue_packet(output, &s->buf_pkt);
++    }
+     s->vp9_mark = 0;
+     if (ret < 0 && ret != AVERROR(EAGAIN)) {
+         unsigned n = ++s->warn_reject;
+@@ -297,8 +429,8 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
      if (!s->draining) {
          ret = v4l2_try_start(avctx);
          if (ret) {
@@ -223,7 +379,7 @@ index de1963b..1bdddfa 100644
              /* can't recover */
              if (ret != AVERROR(ENOMEM))
                  ret = 0;
-@@ -310,7 +388,7 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+@@ -310,7 +442,7 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
          return AVERROR(EAGAIN);
  
  dequeue:
@@ -232,17 +388,40 @@ index de1963b..1bdddfa 100644
          return ff_v4l2_context_dequeue_frame(capture, frame, -1);
  
      if (s->draining && !capture->streamon) {
-@@ -355,6 +433,9 @@ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
+@@ -355,6 +487,10 @@ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
  
      s->avctx = avctx;
      s->vp9_track = avctx->codec_id == AV_CODEC_ID_VP9;
 +    s->av1_header = avctx->codec_id == AV_CODEC_ID_AV1;
++    s->av1_track = s->av1_header;
 +    s->seek_track = s->vp9_track || s->av1_header;
 +    s->seek_name = s->vp9_track ? "vp9" : "av1";
      s->p010 = priv->p010;
      ret = ff_v4l2_m2m_codec_init(priv);
      if (ret) {
-@@ -416,14 +497,15 @@ static void v4l2_decode_flush(AVCodecContext *avctx)
+@@ -371,6 +507,8 @@ static av_cold int v4l2_decode_close(AVCodecContext *avctx)
+ 
+     if (s && s->vp9_track)
+         ff_v4l2_m2m_vp9_report(s, "at close");
++    if (s && s->av1_track)
++        ff_v4l2_m2m_av1_report(s, "at close");
+     return ff_v4l2_m2m_codec_end(avctx->priv_data);
+ }
+ 
+@@ -390,6 +528,12 @@ static void v4l2_decode_flush(AVCodecContext *avctx)
+         s->vp9_last_out = 0;
+     }
+ 
++    if (s->av1_track) {
++        ff_v4l2_m2m_av1_report(s, "at seek");
++        memset(s->av1_ring, 0, sizeof(s->av1_ring));
++        s->av1_last_out = 0;
++    }
++
+     if (output->streamon) {
+         ret = ff_v4l2_context_set_status(output, VIDIOC_STREAMOFF);
+         if (ret)
+@@ -416,14 +560,15 @@ static void v4l2_decode_flush(AVCodecContext *avctx)
      output->done = 0;
      capture->done = 0;
  
@@ -260,7 +439,7 @@ index de1963b..1bdddfa 100644
          return;
  
      ret = ff_v4l2_context_set_status(capture, VIDIOC_STREAMON);
-@@ -475,6 +557,7 @@ static const AVOption options[] = {
+@@ -475,6 +620,7 @@ static const AVOption options[] = {
          .p.wrapper_name = "v4l2m2m", \
      }
  
