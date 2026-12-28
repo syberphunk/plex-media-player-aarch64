@@ -116,7 +116,8 @@ In Game Mode, do either of these:
 
 ## What works
 
-- **Video** in H.264, HEVC and VP9 is decoded by the Frame's hardware decoder.
+- **Video** in H.264, HEVC and VP9 is decoded by the Frame's hardware decoder,
+  and so is AV1 on SteamOS 0.5.11 and later.
 - **HDR and Dolby Vision** files play in SDR. On SteamOS 0.5.11 and later,
   10-bit HDR video is decoded by the Frame's hardware decoder. Dolby Vision,
   and 10-bit video on older SteamOS, is decoded by the processor.
