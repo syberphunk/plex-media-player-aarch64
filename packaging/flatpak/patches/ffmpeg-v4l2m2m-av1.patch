@@ -170,7 +170,7 @@ index b975f86..4b3bd77 100644
  typedef struct V4L2m2mPriv {
      AVClass *class;
 diff --git a/libavcodec/v4l2_m2m_dec.c b/libavcodec/v4l2_m2m_dec.c
-index de1963b..0a11889 100644
+index de1963b..928749f 100644
 --- a/libavcodec/v4l2_m2m_dec.c
 +++ b/libavcodec/v4l2_m2m_dec.c
 @@ -50,8 +50,8 @@ static int v4l2_vp9_hold(V4L2m2mContext *s)
@@ -274,7 +274,7 @@ index de1963b..0a11889 100644
 +            len = size - pos;
 +
 +        n += snprintf(out + n, outsize - n, " %d", type);
-+        if (layer >= 0)
++        if (layer >= 0 && n < outsize)
 +            n += snprintf(out + n, outsize - n, "/t%ds%d", layer >> 5, (layer >> 3) & 3);
 +        if ((type == 3 || type == 6) && len && n < outsize) {
 +            int b = data[pos];
