@@ -129,6 +129,8 @@ modules:
         path: patches/ffmpeg-v4l2m2m-p010.patch
       - type: patch
         path: patches/ffmpeg-v4l2m2m-vp9-seek.patch
+      - type: patch
+        path: patches/ffmpeg-v4l2m2m-av1.patch
 
   - name: libmpv
     buildsystem: meson

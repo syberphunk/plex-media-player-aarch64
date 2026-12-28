@@ -1,0 +1,270 @@
+diff --git a/configure b/configure
+index 03b3c4d..8dff9a0 100755
+--- a/configure
++++ b/configure
+@@ -3612,6 +3612,7 @@ av1_cuvid_decoder_deps="cuvid CUVIDAV1PICPARAMS"
+ av1_d3d12va_encoder_deps="d3d12va d3d12va_av1_headers"
+ av1_d3d12va_encoder_select="cbs_av1 d3d12va_encode"
+ av1_mediacodec_decoder_deps="mediacodec"
++av1_v4l2m2m_decoder_deps="v4l2_m2m"
+ av1_mediacodec_encoder_deps="mediacodec"
+ av1_mediacodec_encoder_select="extract_extradata_bsf"
+ av1_mf_encoder_deps="mediafoundation"
+diff --git a/libavcodec/Makefile b/libavcodec/Makefile
+index 95ba308..ce7c1c0 100644
+--- a/libavcodec/Makefile
++++ b/libavcodec/Makefile
+@@ -277,6 +277,7 @@ OBJS-$(CONFIG_AV1_CUVID_DECODER)       += cuviddec.o
+ OBJS-$(CONFIG_AV1_D3D12VA_ENCODER)     += d3d12va_encode_av1.o av1_levels.o
+ OBJS-$(CONFIG_AV1_MEDIACODEC_DECODER)  += mediacodecdec.o
+ OBJS-$(CONFIG_AV1_MEDIACODEC_ENCODER)  += mediacodecenc.o
++OBJS-$(CONFIG_AV1_V4L2M2M_DECODER)     += v4l2_m2m_dec.o
+ OBJS-$(CONFIG_AV1_NVENC_ENCODER)       += nvenc_av1.o nvenc.o
+ OBJS-$(CONFIG_AV1_QSV_ENCODER)         += qsvenc_av1.o
+ OBJS-$(CONFIG_AV1_VAAPI_ENCODER)       += vaapi_encode_av1.o av1_levels.o
+diff --git a/libavcodec/allcodecs.c b/libavcodec/allcodecs.c
+index 47eded2..cfdd170 100644
+--- a/libavcodec/allcodecs.c
++++ b/libavcodec/allcodecs.c
+@@ -854,6 +854,7 @@ extern const FFCodec ff_av1_mediacodec_encoder;
+ extern const FFCodec ff_av1_nvenc_encoder;
+ extern const FFCodec ff_av1_qsv_decoder;
+ extern const FFCodec ff_av1_qsv_encoder;
++extern const FFCodec ff_av1_v4l2m2m_decoder;
+ extern const FFCodec ff_av1_amf_encoder;
+ extern const FFCodec ff_av1_amf_decoder;
+ extern const FFCodec ff_av1_mf_encoder;
+diff --git a/libavcodec/v4l2_fmt.c b/libavcodec/v4l2_fmt.c
+index 37aa049..39466f4 100644
+--- a/libavcodec/v4l2_fmt.c
++++ b/libavcodec/v4l2_fmt.c
+@@ -25,6 +25,10 @@
+ #include <search.h>
+ #include "v4l2_fmt.h"
+ 
++#ifndef V4L2_PIX_FMT_AV1
++#define V4L2_PIX_FMT_AV1 v4l2_fourcc('A', 'V', '0', '1')
++#endif
++
+ #define V4L2_FMT(x) V4L2_PIX_FMT_##x
+ #define AV_CODEC(x) AV_CODEC_ID_##x
+ #define AV_FMT(x)   AV_PIX_FMT_##x
+@@ -102,6 +106,7 @@ static const struct fmt_conversion {
+ #ifdef V4L2_PIX_FMT_VP9
+     { AV_FMT(NONE),        AV_CODEC(VP9),         V4L2_FMT(VP9) },
+ #endif
++    { AV_FMT(NONE),        AV_CODEC(AV1),         V4L2_FMT(AV1) },
+ #ifdef V4L2_PIX_FMT_HEVC
+     { AV_FMT(NONE),        AV_CODEC(HEVC),        V4L2_FMT(HEVC) },
+ #endif
+diff --git a/libavcodec/v4l2_m2m.h b/libavcodec/v4l2_m2m.h
+index b975f86..de9b3cb 100644
+--- a/libavcodec/v4l2_m2m.h
++++ b/libavcodec/v4l2_m2m.h
+@@ -86,6 +86,9 @@ typedef struct V4L2m2mContext {
+     unsigned vp9_seek_pkts;
+     int vp9_seek_dumped;
+     int vp9_hold;
++    int seek_track;
++    const char *seek_name;
++    int av1_header;
+ } V4L2m2mContext;
+ 
+ void ff_v4l2_m2m_vp9_report(V4L2m2mContext *s, const char *when);
+diff --git a/libavcodec/v4l2_m2m_dec.c b/libavcodec/v4l2_m2m_dec.c
+index de1963b..1bdddfa 100644
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -50,8 +50,8 @@ static int v4l2_vp9_hold(V4L2m2mContext *s)
+         if (ioctl(s->fd, VIDIOC_DQEVENT, &evt))
+             break;
+         ms = (av_gettime_relative() - s->vp9_seek_at) / 1000;
+-        av_log(s->avctx, AV_LOG_INFO, "vp9: event %u %"PRId64" ms after the seek, %u packets sent\n",
+-               evt.type, ms, s->vp9_seek_pkts);
++        av_log(s->avctx, AV_LOG_INFO, "%s: event %u %"PRId64" ms after the seek, %u packets sent\n",
++               s->seek_name, evt.type, ms, s->vp9_seek_pkts);
+         if (evt.type == V4L2_EVENT_SOURCE_CHANGE) {
+             s->vp9_hold = 0;
+             return 0;
+@@ -62,8 +62,8 @@ static int v4l2_vp9_hold(V4L2m2mContext *s)
+     if (ms < 1000)
+         return 1;
+ 
+-    av_log(s->avctx, AV_LOG_WARNING, "vp9: no source change %"PRId64" ms after the seek, %u packets sent; "
+-           "starting capture anyway\n", ms, s->vp9_seek_pkts);
++    av_log(s->avctx, AV_LOG_WARNING, "%s: no source change %"PRId64" ms after the seek, %u packets sent; "
++           "starting capture anyway\n", s->seek_name, ms, s->vp9_seek_pkts);
+     s->vp9_hold = 0;
+     return 0;
+ }
+@@ -226,8 +226,8 @@ static void v4l2_vp9_seek_check(V4L2m2mContext *s, int got)
+     ms = (av_gettime_relative() - s->vp9_seek_at) / 1000;
+ 
+     if (got) {
+-        av_log(s->avctx, AV_LOG_INFO, "vp9: first picture %"PRId64" ms after the seek, %u packets sent\n",
+-               ms, s->vp9_seek_pkts);
++        av_log(s->avctx, AV_LOG_INFO, "%s: first picture %"PRId64" ms after the seek, %u packets sent\n",
++               s->seek_name, ms, s->vp9_seek_pkts);
+         s->vp9_seek_at = 0;
+         return;
+     }
+@@ -244,16 +244,87 @@ static void v4l2_vp9_seek_check(V4L2m2mContext *s, int got)
+     if (ioctl(s->fd, VIDIOC_G_FMT, &fmt))
+         fmt.fmt.pix_mp.pixelformat = 0;
+ 
+-    av_log(s->avctx, AV_LOG_WARNING, "vp9: no picture %"PRId64" ms after the seek, %u packets sent; "
++    av_log(s->avctx, AV_LOG_WARNING, "%s: no picture %"PRId64" ms after the seek, %u packets sent; "
+            "output %s with %d of %d buffers in the driver, capture %s with %d of %d buffers in the driver, "
+            "capture format %s %ux%u, draining %d, done %d/%d\n",
+-           ms, s->vp9_seek_pkts,
++           s->seek_name, ms, s->vp9_seek_pkts,
+            output->streamon ? "on" : "off", out, output->num_buffers,
+            capture->streamon ? "on" : "off", cap, capture->num_buffers,
+            av_fourcc2str(fmt.fmt.pix_mp.pixelformat), fmt.fmt.pix_mp.width, fmt.fmt.pix_mp.height,
+            s->draining, output->done, capture->done);
+ }
+ 
++static int v4l2_av1_has_sequence_header(const uint8_t *data, int size)
++{
++    int pos = 0;
++
++    while (pos < size) {
++        int type = (data[pos] >> 3) & 15, ext = (data[pos] >> 2) & 1, sized = (data[pos] >> 1) & 1;
++        uint64_t len = 0;
++        int i;
++
++        if (type == 1)
++            return 1;
++        if (!sized)
++            return 0;
++        pos += 1 + ext;
++        for (i = 0; i < 8 && pos < size; i++) {
++            len |= (uint64_t)(data[pos] & 127) << (7 * i);
++            if (!(data[pos++] & 128))
++                break;
++        }
++        if (len > size - pos)
++            return 0;
++        pos += len;
++    }
++    return 0;
++}
++
++static int v4l2_av1_header(AVCodecContext *avctx, AVPacket *pkt)
++{
++    const uint8_t *obus = avctx->extradata;
++    int n = avctx->extradata_size, at = 0, ret;
++    AVPacket *out;
++
++    if (n > 4 && obus[0] == 0x81) {
++        obus += 4;
++        n -= 4;
++    }
++
++    if (v4l2_av1_has_sequence_header(pkt->data, pkt->size)) {
++        av_log(avctx, AV_LOG_INFO, "av1: the first packet carries its own sequence header\n");
++        return 0;
++    }
++    if (n <= 0 || !v4l2_av1_has_sequence_header(obus, n)) {
++        av_log(avctx, AV_LOG_WARNING, "av1: the first packet has no sequence header and the "
++               "extradata (%d bytes) has none to give it\n", avctx->extradata_size);
++        return 0;
++    }
++
++    if (pkt->size >= 2 && ((pkt->data[0] >> 3) & 15) == 2 && ((pkt->data[0] >> 1) & 1) && !pkt->data[1])
++        at = 2;
++
++    out = av_packet_alloc();
++    if (!out)
++        return AVERROR(ENOMEM);
++    ret = av_new_packet(out, pkt->size + n);
++    if (ret >= 0)
++        ret = av_packet_copy_props(out, pkt);
++    if (ret < 0) {
++        av_packet_free(&out);
++        return ret;
++    }
++    memcpy(out->data, pkt->data, at);
++    memcpy(out->data + at, obus, n);
++    memcpy(out->data + at + n, pkt->data + at, pkt->size - at);
++    av_packet_unref(pkt);
++    av_packet_move_ref(pkt, out);
++    av_packet_free(&out);
++
++    av_log(avctx, AV_LOG_INFO, "av1: put the %d-byte sequence header from the extradata ahead of the first packet\n", n);
++    return 0;
++}
++
+ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+ {
+     V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
+@@ -276,6 +347,13 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+     if (s->draining)
+         goto dequeue;
+ 
++    if (s->av1_header && s->buf_pkt.size) {
++        s->av1_header = 0;
++        ret = v4l2_av1_header(avctx, &s->buf_pkt);
++        if (ret < 0)
++            goto fail;
++    }
++
+     s->vp9_mark = s->vp9_track && s->buf_pkt.size ?
+                   (v4l2_vp9_hidden(s->buf_pkt.data, s->buf_pkt.size) ? 2 : 1) : 0;
+     ret = ff_v4l2_context_enqueue_packet(output, &s->buf_pkt);
+@@ -297,8 +375,8 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+     if (!s->draining) {
+         ret = v4l2_try_start(avctx);
+         if (ret) {
+-            if (s->vp9_track)
+-                av_log(avctx, AV_LOG_WARNING, "vp9: the decoder did not start: %s\n", av_err2str(ret));
++            if (s->seek_track)
++                av_log(avctx, AV_LOG_WARNING, "%s: the decoder did not start: %s\n", s->seek_name, av_err2str(ret));
+             /* can't recover */
+             if (ret != AVERROR(ENOMEM))
+                 ret = 0;
+@@ -310,7 +388,7 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+         return AVERROR(EAGAIN);
+ 
+ dequeue:
+-    if (!s->vp9_track)
++    if (!s->seek_track)
+         return ff_v4l2_context_dequeue_frame(capture, frame, -1);
+ 
+     if (s->draining && !capture->streamon) {
+@@ -355,6 +433,9 @@ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
+ 
+     s->avctx = avctx;
+     s->vp9_track = avctx->codec_id == AV_CODEC_ID_VP9;
++    s->av1_header = avctx->codec_id == AV_CODEC_ID_AV1;
++    s->seek_track = s->vp9_track || s->av1_header;
++    s->seek_name = s->vp9_track ? "vp9" : "av1";
+     s->p010 = priv->p010;
+     ret = ff_v4l2_m2m_codec_init(priv);
+     if (ret) {
+@@ -416,14 +497,15 @@ static void v4l2_decode_flush(AVCodecContext *avctx)
+     output->done = 0;
+     capture->done = 0;
+ 
+-    if (s->vp9_track) {
++    if (s->seek_track) {
++        s->av1_header = avctx->codec_id == AV_CODEC_ID_AV1;
+         s->vp9_seek_at = av_gettime_relative();
+         s->vp9_seek_pkts = 0;
+         s->vp9_seek_dumped = 0;
+         s->vp9_hold = !!capture->buffers;
+     }
+ 
+-    if (!capture->buffers || s->vp9_track)
++    if (!capture->buffers || s->seek_track)
+         return;
+ 
+     ret = ff_v4l2_context_set_status(capture, VIDIOC_STREAMON);
+@@ -475,6 +557,7 @@ static const AVOption options[] = {
+         .p.wrapper_name = "v4l2m2m", \
+     }
+ 
++M2MDEC(av1,   "AV1",   AV_CODEC_ID_AV1,        NULL);
+ M2MDEC(h264,  "H.264", AV_CODEC_ID_H264,       "h264_mp4toannexb");
+ M2MDEC(hevc,  "HEVC",  AV_CODEC_ID_HEVC,       "hevc_mp4toannexb");
+ M2MDEC(mpeg1, "MPEG1", AV_CODEC_ID_MPEG1VIDEO, NULL);

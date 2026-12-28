@@ -245,6 +245,10 @@ QString SessionEnv::msmImportReport()
 
 #ifdef PMP_HAVE_V4L2
 
+#ifndef V4L2_PIX_FMT_AV1
+#define V4L2_PIX_FMT_AV1 v4l2_fourcc('A', 'V', '0', '1')
+#endif
+
 static const struct { unsigned int fourcc; const char* codec; } k_v4l2CodedFormats[] = {
 #ifdef V4L2_PIX_FMT_H264
   {V4L2_PIX_FMT_H264, "h264"},
@@ -255,6 +259,7 @@ static const struct { unsigned int fourcc; const char* codec; } k_v4l2CodedForma
 #ifdef V4L2_PIX_FMT_VP9
   {V4L2_PIX_FMT_VP9, "vp9"},
 #endif
+  {V4L2_PIX_FMT_AV1, "av1"},
 #ifdef V4L2_PIX_FMT_VP8
   {V4L2_PIX_FMT_VP8, "vp8"},
 #endif

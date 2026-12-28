@@ -2115,7 +2115,8 @@ QStringList PlayerComponent::allowedVideoDecoders(const PlaybackInfo& info, bool
 
     QString reason;
     const int depth = videoStreamBitDepth(stream);
-    const bool tenBitCodec = deviceDepth >= 10 && (stream.codec == "hevc" || stream.codec == "vp9");
+    const bool tenBitCodec = deviceDepth >= 10 && (stream.codec == "hevc" || stream.codec == "vp9" ||
+                                                    stream.codec == "av1");
     const bool deeper = deviceDepth > 0 && depth > deviceDepth;
     if (deeper)
       reason = QString("stream is %1 bit, decoder emits %2 bit").arg(depth).arg(deviceDepth);
